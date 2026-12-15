@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import {useEffect,useRef,useState} from 'react'
 
+type CadAPI={execute:(command:string,params:Record<string,unknown>)=>Promise<any>;request:(method:string,params:Record<string,unknown>)=>Promise<any>}
 const groups = [
   ['Navegação', 'PAN · ZOOM E · ZOOM'],
   ['Desenho', 'LINE · PLINE · RECTANG · CIRCLE · ARC · ERASE'],
@@ -8,22 +9,96 @@ const groups = [
   ['Organização', 'LAYER · BLOCK · INSERT · HATCH · TEXT · MTEXT'],
   ['Operações', 'UNDO · REDO · JOIN · EXPLODE · ARRAY · FILLET · CHAMFER'],
 ]
-
-export default function CadCraftLab({open,onClose}:{open:boolean;onClose:()=>void}){
-  const [help,setHelp]=useState(false)
+function toBase64(file:File):Promise<string>{return new Promise((resolve,reject)=>{
+ const reader=new FileReader()
+ reader.onerror=()=>reject(reader.error||new Error('Erro de leitura'))
+ reader.onload=()=>{const result=String(reader.result);const comma=result.indexOf(',');if(comma<0)reject(new Error('Ficheiro inválido'));else resolve(result.slice(comma+1))}
+ reader.readAsDataURL(file)
+})}
+function value(text:string,label:string){if(!text.trim())throw new Error(label+' obrigatório.');const n=Number(text.replace(',','.'));if(!Number.isFinite(n))throw new Error(label+' inválido.');return n}
+export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:boolean;onClose:()=>void;file?:File|null;onFileHandled?:()=>void}){
+  const [help,setHelp]=useState(false),[tools,setTools]=useState(false),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
+  const [baseX,setBaseX]=useState('0'),[baseY,setBaseY]=useState('0'),[atX,setAtX]=useState('0'),[atY,setAtY]=useState('0'),[blockName,setBlockName]=useState(''),[scale,setScale]=useState('1'),[angle,setAngle]=useState('0')
+  const frame=useRef<HTMLIFrameElement>(null),fileInput=useRef<HTMLInputElement>(null),lastFile=useRef<File|null>(null),lock=useRef(false)
   const src=new URL('./cadcraft/index.html',document.baseURI).href
+  const getAPI=()=>{const w=frame.current?.contentWindow as (Window&{cadcraft?:CadAPI})|null;return w?.cadcraft}
+  useEffect(()=>{const timer=window.setInterval(()=>{try{setReady(typeof getAPI()?.execute==='function')}catch{setReady(false)}},250);return()=>window.clearInterval(timer)},[])
+  const run=async(task:(api:CadAPI)=>Promise<void>)=>{
+    if(lock.current)return
+    const api=getAPI();if(!api){setMessage('Motor CAD ainda a iniciar.');return}
+    lock.current=true;setBusy(true);setMessage('')
+    try{await task(api)}catch(e){setMessage('Erro CAD: '+(e instanceof Error?e.message:String(e)))}finally{lock.current=false;setBusy(false)}
+  }
+  const openDrawing=async(api:CadAPI,f:File)=>{
+    if(!/\.dxf$/i.test(f.name))throw new Error('O CADCraft Web abre DXF. Converta o DWG para DXF sem perder o original.')
+    if(f.size===0||f.size>50*1024*1024)throw new Error('DXF vazio ou superior a 50 MB.')
+    const result=await api.execute('open',{name:f.name,data:await toBase64(f)})
+    if(!Number.isInteger(result?.index))throw new Error('A abertura não foi confirmada pelo motor.')
+    const warnings=Array.isArray(result.warnings)&&result.warnings.length?' Avisos: '+result.warnings.join('; '):''
+    setMessage('DXF aberto: '+f.name+warnings)
+  }
+  useEffect(()=>{
+    if(!open||!ready||busy||!file||lastFile.current===file)return
+    lastFile.current=file
+    void run(async api=>{try{await openDrawing(api,file)}finally{onFileHandled?.()}})
+  },[open,ready,busy,file,onFileHandled])
+  const action=(command:string,params:Record<string,unknown>={})=>void run(async api=>{
+    await api.execute(command,params);setMessage(command.toUpperCase()+' executado.')
+  })
+  const copy=()=>void run(async api=>{
+    const result=await api.execute('copybase',{base:[value(baseX,'Base X'),value(baseY,'Base Y')]})
+    if(!(Number(result?.copied)>0))throw new Error('Selecione objetos no desenho de origem antes de copiar.')
+    setMessage(result.copied+' objeto(s) copiado(s). Mude para o desenho de destino e cole como bloco.')
+  })
+  const paste=()=>void run(async api=>{
+    const result=await api.execute('pasteblock',{at:[value(atX,'X'),value(atY,'Y')]})
+    if(!result?.handle||!result?.block)throw new Error('A inserção não foi confirmada pelo motor.')
+    setBlockName(String(result.block));setMessage('Bloco inserido: '+result.block+' · entidade '+result.handle)
+  })
+  const insert=()=>void run(async api=>{
+    const name=blockName.trim(),factor=value(scale,'Escala')
+    if(!name||factor<=0)throw new Error('Indique um nome de bloco e uma escala positiva.')
+    const result=await api.execute('insert',{name,at:[value(atX,'X'),value(atY,'Y')],scale:factor,rotation:value(angle,'Rotação')})
+    if(!result?.handle)throw new Error('A inserção não foi confirmada pelo motor.')
+    setMessage('INSERT concluído: '+name+' · entidade '+result.handle)
+  })
   return <div data-testid="cadcraft-lab" style={{position:'fixed',inset:0,zIndex:10000,display:open?'flex':'none',flexDirection:'column',background:'#151b23',color:'#f1f5f9',paddingTop:'env(safe-area-inset-top)',paddingBottom:'env(safe-area-inset-bottom)'}}>
-    <div style={{display:'flex',gap:8,alignItems:'center',padding:8,flexWrap:'wrap',background:'#202a36'}}>
-      <button onClick={onClose}>Voltar ao Studio 3D</button>
+    <div style={{display:'flex',gap:6,alignItems:'center',padding:8,flexWrap:'wrap',background:'#202a36'}}>
+      <button onClick={onClose} disabled={busy}>Voltar ao Studio 3D</button>
       <strong>CAD 2D · Experimental</strong>
+      <button disabled={!ready||busy} onClick={()=>fileInput.current?.click()}>Abrir DXF</button>
+      <input ref={fileInput} hidden type="file" accept=".dxf" onChange={e=>{const f=e.target.files?.[0];e.currentTarget.value='';if(f)void run(api=>openDrawing(api,f))}}/>
+      <button disabled={!ready||busy} onClick={()=>void run(async api=>{await api.request('ui.menu.invoke',{command:'pan'});setMessage('PAN ativado. Arraste na área de desenho; Esc para terminar.')})}>PAN</button>
+      {([['pan.left','←'],['pan.right','→'],['pan.up','↑'],['pan.down','↓'],['zoom.in','+'],['zoom.out','−'],['zoom.extents','Enquadrar']] as const).map(([cmd,label])=><button key={cmd} title={cmd} aria-label={cmd} disabled={!ready||busy} onClick={()=>action(cmd)}>{label}</button>)}
+      <button onClick={()=>setTools(v=>!v)} aria-expanded={tools}>Blocos</button>
       <button onClick={()=>setHelp(v=>!v)} aria-expanded={help}>PAN / Comandos</button>
     </div>
+    <div role="status" style={{padding:'3px 8px',fontSize:12}}>{busy?'A executar comando…':message||(!ready?'A iniciar motor CAD…':'Motor CAD pronto')}</div>
+    {tools&&<div style={{padding:8,maxHeight:'38vh',overflow:'auto',fontSize:13}}>
+      <p>Origem: abra um DXF, selecione os objetos e copie com um ponto base. Depois escolha o separador do desenho de destino e cole como bloco.</p>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+        <label>Base X <input aria-label="Base X" style={{width:75}} value={baseX} onChange={e=>setBaseX(e.target.value)}/></label>
+        <label>Base Y <input aria-label="Base Y" style={{width:75}} value={baseY} onChange={e=>setBaseY(e.target.value)}/></label>
+        <button disabled={!ready||busy} onClick={()=>action('selectall')}>Selecionar tudo</button>
+        <button disabled={!ready||busy} onClick={copy}>Copiar seleção</button>
+      </div>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
+        <label>X <input aria-label="Inserção X" style={{width:75}} value={atX} onChange={e=>setAtX(e.target.value)}/></label>
+        <label>Y <input aria-label="Inserção Y" style={{width:75}} value={atY} onChange={e=>setAtY(e.target.value)}/></label>
+        <button disabled={!ready||busy} onClick={paste}>Colar como bloco</button>
+        <label>Nome <input aria-label="Nome do bloco" style={{width:130}} value={blockName} onChange={e=>setBlockName(e.target.value)}/></label>
+        <label>Escala <input aria-label="Escala do bloco" style={{width:75}} value={scale} onChange={e=>setScale(e.target.value)}/></label>
+        <label>Ângulo ° <input aria-label="Rotação do bloco" style={{width:75}} value={angle} onChange={e=>setAngle(e.target.value)}/></label>
+        <button disabled={!ready||busy||!blockName.trim()} onClick={insert}>INSERT</button>
+      </div>
+      <small>Coordenadas e ponto base nas unidades do desenho. Confirme a compatibilidade das unidades entre origem e destino. Os objetos selecionados tornam-se um bloco editável; a fidelidade de blocos dinâmicos e atributos requer validação.</small>
+    </div>}
     {help&&<div style={{padding:12,maxHeight:'40vh',overflow:'auto',fontSize:14}}>
       <strong>PAN e zoom</strong>
-      <p>Na área CAD: arraste com o botão central do rato para deslocar; use a roda para zoom. No telemóvel, experimente a pinça. Na linha de comandos, experimente PAN e ZOOM E (enquadrar). Gestos e comandos sujeitos à validação do motor no dispositivo.</p>
+      <p>Use PAN ou as setas de deslocação, +/− e Enquadrar. Na área CAD, use o botão central e a roda do rato. Os gestos táteis ainda necessitam de validação em Android.</p>
       {groups.map(([group,commands])=><p key={group}><b>{group}:</b> {commands}</p>)}
-      <p>Guarde o desenho CAD antes de fechar ou atualizar. A transferência automática para BIM/3D ainda não está implementada; utilize DXF como formato de intercâmbio. Trabalhe sobre cópias.</p>
+      <p>Guarde os desenhos CAD antes de atualizar. A transferência automática para BIM/3D ainda não está implementada; utilize DXF como formato de intercâmbio. Trabalhe sobre cópias.</p>
     </div>}
-    <iframe title="CADCraft 2D" src={src} referrerPolicy="no-referrer" style={{border:0,width:'100%',flex:'1 1 0',minHeight:0,background:'#151b23'}}/>
+    <iframe ref={frame} title="CADCraft 2D" src={src} referrerPolicy="no-referrer" style={{border:0,width:'100%',flex:'1 1 0',minHeight:0,background:'#151b23'}}/>
   </div>
 }
