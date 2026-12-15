@@ -1,0 +1,45 @@
+name: CAD sheet scale regression
+on:
+  push:
+    branches: ['experiment/cadcraft']
+    paths: ['src/sheets.ts','src/App.tsx','.github/workflows/cad-sheet-scale-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scale:
+    if: github.ref == 'refs/heads/experiment/cadcraft'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm run typecheck
+      - name: Check physical dimensions and clipping in exported SVG
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs/promises';
+          import ts from 'typescript';
+          import assert from 'node:assert/strict';
+          const source=await fs.readFile('src/sheets.ts','utf8');
+          const {outputText}=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}});
+          const {sheetSVG,scaleNumber}=await import('data:text/javascript;base64,'+Buffer.from(outputText).toString('base64'));
+          const sheet={id:'s',number:'01',title:'Teste',size:'A4',scale:'1:50',view:'Planta',level:'Todos',revision:'0'};
+          const project={name:'Teste',elements:[{type:'wall',level:'Piso 0',size:{x:5,y:.2,z:3},rotation:{z:0},position:{x:2.5,y:0,z:0}}]};
+          for (const [scale,length] of [['1:20',250],['1:50',100],['1:100',50],['1:200',25]]) {
+            const svg=sheetSVG({...sheet,scale},project,[]);
+            assert.match(svg,/width="297mm" height="210mm"/);
+            const match=svg.match(/<line x1="([^"]+)" y1="([^"]+)" x2="([^"]+)"/);
+            assert.ok(match);
+            assert.ok(Math.abs(Math.abs(Number(match[3])-Number(match[1]))-length)<1e-8);
+            assert.ok(svg.includes('Controlo de impressão: 100 mm'));
+            assert.ok(svg.includes('clip-path="url(#rjp-vp)"'));
+          }
+          assert.ok(sheetSVG({...sheet,scale:'1:10'},project,[]).includes('desenho pode estar cortado'));
+          assert.ok(Number.isNaN(scaleNumber('1:0')));
+          assert.throws(()=>sheetSVG({...sheet,scale:'inválida'},project,[]));
+          console.log('PASS: metric 5 m wall at 1:20, 1:50, 1:100 and 1:200; clipping and invalid scales');
+          JS
