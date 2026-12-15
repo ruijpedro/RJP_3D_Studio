@@ -15,4 +15,5 @@ export interface SourceDrawing{id:string;name:string;kind:'pdf'|'dwg'|'dxf'|'dwf
 
 export interface SiteEntry{id:string;date:string;title:string;kind:'Diário'|'Ocorrência'|'Inspeção'|'Entrega'|'Reunião';note:string;status:'Aberto'|'Resolvido'}
 export interface RoomZone{id:string;name:string;level:string;area:number;perimeter:number;source:'CAD'|'Manual';cadLayer?:string;polygon?:Array<{x:number;y:number}>}
-export interface DrawingSheet{id:string;number:string;title:string;size:'A4'|'A3'|'A2'|'A1'|'A0';scale:string;view:'Planta'|'Frente'|'Direita'|'3D';level:string;revision:string}
+export interface SheetViewportConfig{id:string;title:string;level:string;scale:number;panX?:number;panY?:number}
+export interface DrawingSheet{id:string;number:string;title:string;size:'A4'|'A3'|'A2'|'A1'|'A0';scale:string;view:'Planta'|'Frente'|'Direita'|'3D';level:string;revision:string;layoutViews?:SheetViewportConfig[]}
