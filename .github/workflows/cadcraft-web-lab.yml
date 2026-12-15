@@ -1,0 +1,108 @@
+name: CADCraft integrated web lab
+on:
+  push:
+    branches: ['experiment/cadcraft']
+    paths: ['.github/workflows/cadcraft-web-lab.yml','src/CadCraftLab.tsx','src/App.tsx']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    if: github.ref == 'refs/heads/experiment/cadcraft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch and verify CADCraft 0.21.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p downloads diagnostics
+          gh release download v0.21.0 --repo storytold/cadcraft --dir downloads --pattern SHA256SUMS.txt --pattern cadcraft-web-0.21.0.zip --pattern cadcraft-0.21.0-linux-x86_64.tar.gz
+          cd downloads
+          for asset in cadcraft-web-0.21.0.zip cadcraft-0.21.0-linux-x86_64.tar.gz; do
+            awk -v file="$asset" '$2 == file || $2 == "*"file {print}' SHA256SUMS.txt > check.txt
+            test "$(wc -l < check.txt)" -eq 1
+            sha256sum -c check.txt
+          done
+          cd ..
+          unzip -q downloads/cadcraft-web-0.21.0.zip -d downloads/web
+          tar -xzf downloads/cadcraft-0.21.0-linux-x86_64.tar.gz -C downloads
+          cli="$(find downloads -type f -name cadcraft-cli -print -quit)"
+          test -n "$cli"
+          chmod +x "$cli"
+          "$cli" commands > diagnostics/commands.json
+          python3 -m json.tool diagnostics/commands.json >/dev/null
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, shutil
+          roots = list(Path('downloads/web').rglob('index.html'))
+          assert len(roots) == 1, roots
+          target = Path('public/cadcraft')
+          shutil.copytree(roots[0].parent, target, dirs_exist_ok=True)
+          html = target / 'index.html'
+          # Trunk builds may use root-relative resource URLs; adapt to nested Vite path.
+          html.write_text(re.sub(r'((?:src|href)=["\'])/(?!/)',r'\1./',html.read_text()))
+          assert any(p.stat().st_size for p in target.rglob('*.wasm'))
+          PY
+      - name: Build Studio with opt-in local CAD workspace
+        env:
+          VITE_CADCRAFT_LAB: '1'
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm run build
+          test -s dist/cadcraft/index.html
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps chromium
+      - name: Browser integration smoke test
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 > diagnostics/server.log 2>&1 &
+          for i in {1..30}; do curl -fsS http://127.0.0.1:4173/ >/dev/null && break; sleep 1; done
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          import fs from 'node:fs/promises';
+          const browser = await chromium.launch({headless:true,args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+          const page = await browser.newPage({viewport:{width:1440,height:900}});
+          const errors=[], external=[];
+          page.on('pageerror', e=>errors.push(String(e)));
+          await page.route('**/*',route=>{
+            const url=new URL(route.request().url());
+            if(url.protocol==='http:'&&url.origin==='http://127.0.0.1:4173') return route.continue();
+            if(['data:','blob:'].includes(url.protocol)) return route.continue();
+            external.push(url.origin); return route.abort();
+          });
+          try {
+            await page.goto('http://127.0.0.1:4173/');
+            const wasm=page.waitForResponse(r=>r.url().includes('/cadcraft/')&&r.url().includes('.wasm')&&r.ok(),{timeout:60000});
+            await page.getByRole('button',{name:'CAD 2D (Lab)'}).click();
+            await wasm;
+            const frame=page.frameLocator('iframe[title="CADCraft 2D"]');
+            await frame.locator('canvas').first().waitFor({state:'visible',timeout:60000});
+            await page.getByRole('button',{name:'PAN / Comandos'}).click();
+            await page.getByText('PAN e zoom',{exact:true}).waitFor();
+            await page.getByRole('button',{name:'PAN / Comandos'}).click();
+            await page.screenshot({path:'diagnostics/cad2d.png'});
+            await page.getByRole('button',{name:'Voltar ao Studio 3D'}).click();
+            await page.getByRole('button',{name:'CAD 2D (Lab)'}).waitFor();
+            if(errors.length) throw Error(errors.join('\n'));
+            console.log('PASS: navigation, local WASM response, canvas visibility, help and return');
+          } finally {
+            await fs.writeFile('diagnostics/browser.json',JSON.stringify({errors,external},null,2));
+            await browser.close();
+          }
+          JS
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cadcraft-web-diagnostics
+          path: diagnostics/
+      - name: Upload experimental WebApp
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rjp-cadstudio-web-experimental
+          path: dist/
