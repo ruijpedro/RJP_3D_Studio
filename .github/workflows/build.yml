@@ -27,6 +27,56 @@ jobs:
         run: npm install --legacy-peer-deps --no-audit --no-fund
       - name: Build WebApp
         run: npm run build
+      - name: Checkout validated experimental CAD revision
+        uses: actions/checkout@v4
+        continue-on-error: true
+        id: preview_checkout
+        with:
+          ref: 53e956851ae4b3e486c8532ba69765b771d27551
+          path: .preview-src
+          persist-credentials: false
+      - name: Build isolated experimental WebApp
+        if: steps.preview_checkout.outcome == 'success'
+        id: preview_build
+        continue-on-error: true
+        working-directory: .preview-src
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VITE_CADCRAFT_LAB: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p downloads
+          gh release download v0.21.0 --repo storytold/cadcraft --dir downloads --pattern SHA256SUMS.txt --pattern cadcraft-web-0.21.0.zip
+          (cd downloads && awk '$2 == "cadcraft-web-0.21.0.zip" || $2 == "*cadcraft-web-0.21.0.zip" {print}' SHA256SUMS.txt > check.txt && test "$(wc -l < check.txt)" -eq 1 && sha256sum -c check.txt)
+          unzip -q downloads/cadcraft-web-0.21.0.zip -d downloads/web
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, shutil
+          roots = list(Path('downloads/web').rglob('index.html'))
+          assert len(roots) == 1, roots
+          target = Path('public/cadcraft')
+          shutil.copytree(roots[0].parent, target, dirs_exist_ok=True)
+          html = target / 'index.html'
+          html.write_text(re.sub(r'((?:src|href)=["\'])/(?!/)',r'\1./',html.read_text()))
+          assert any(p.stat().st_size for p in target.rglob('*.wasm'))
+          # Keep the known RJP project and settings keys apart from the stable build.
+          for p in Path('src').rglob('*'):
+              if p.is_file() and p.suffix in ('.ts','.tsx','.js','.jsx'):
+                  source = p.read_text()
+                  changed = source.replace('rjp3d:', 'rjp3d-preview:')
+                  if changed != source:
+                      p.write_text(changed)
+          PY
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm run build
+          test -s dist/index.html
+          test -s dist/cadcraft/index.html
+          mkdir -p ../dist/preview
+          cp -a dist/. ../dist/preview/
+          echo "::notice::Experimental WebApp built under /preview/"
+      - name: Report preview status
+        if: steps.preview_build.outcome != 'success'
+        run: echo "::warning::Preview build unavailable; stable WebApp deployment continues."
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
       - name: Upload WebApp artifact
