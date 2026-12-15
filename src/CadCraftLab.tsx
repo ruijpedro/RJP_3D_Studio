@@ -66,6 +66,7 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
     <div style={{display:'flex',gap:6,alignItems:'center',padding:8,flexWrap:'wrap',background:'#202a36'}}>
       <button onClick={onClose} disabled={busy}>Voltar ao Studio 3D</button>
       <strong>CAD 2D · Experimental</strong>
+      <button disabled={!ready||busy} onClick={()=>action('new',{metric:true,template:'.'})}>Novo DXF</button>
       <button disabled={!ready||busy} onClick={()=>fileInput.current?.click()}>Abrir DXF</button>
       <input ref={fileInput} hidden type="file" accept=".dxf" onChange={e=>{const f=e.target.files?.[0];e.currentTarget.value='';if(f)void run(api=>openDrawing(api,f))}}/>
       <button disabled={!ready||busy} onClick={()=>void run(async api=>{await api.request('ui.menu.invoke',{command:'pan'});setMessage('PAN ativado. Arraste na área de desenho; Esc para terminar.')})}>PAN</button>
