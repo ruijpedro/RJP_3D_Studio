@@ -1,0 +1,86 @@
+name: CADCraft - isolated proof of concept
+on:
+  push:
+    branches: ['experiment/cadcraft']
+    paths: ['.github/workflows/cadcraft-experiment.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.ref == 'refs/heads/experiment/cadcraft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Fetch fixed upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p downloads report
+          gh release download v0.21.0 --repo storytold/cadcraft --dir downloads --pattern SHA256SUMS.txt --pattern cadcraft-web-0.21.0.zip --pattern cadcraft-0.21.0-linux-x86_64.tar.gz
+          cd downloads
+          for asset in cadcraft-web-0.21.0.zip cadcraft-0.21.0-linux-x86_64.tar.gz; do
+            awk -v file="$asset" '$2 == file || $2 == "*"file {print}' SHA256SUMS.txt > check.txt
+            test "$(wc -l < check.txt)" -eq 1
+            sha256sum -c check.txt
+          done
+      - name: Inspect web package and run native CLI
+        env:
+          CADCRAFT_CONFIG_DIR: ''
+        run: |
+          unzip -q downloads/cadcraft-web-0.21.0.zip -d report/web
+          find report/web -name '*.wasm' -size +0c | grep .
+          find report/web -name index.html -size +0c | grep .
+          mkdir -p native
+          tar -xzf downloads/cadcraft-0.21.0-linux-x86_64.tar.gz -C native
+          cli="$(find native -type f -name cadcraft-cli -print -quit)"
+          test -n "$cli"
+          chmod +x "$cli"
+          "$cli" --version | tee report/version.txt
+          "$cli" run --metric --script $'LINE 0,0 6000,0 6000,4000 0,4000 0,0\n\nCIRCLE 3000,2000 500\n' --save report/test.dxf --export report/test.png | tee report/create.log
+          test -s report/test.dxf
+          test -s report/test.png
+          "$cli" info report/test.dxf | tee report/info.log
+          "$cli" convert report/test.dxf report/roundtrip.dxf
+          "$cli" info report/roundtrip.dxf | tee report/roundtrip.log
+          python3 - <<'PY'
+          from pathlib import Path
+          def geometry(file):
+              lines = Path(file).read_text(errors='strict').splitlines()
+              pairs = [(int(k.strip()), v.strip()) for k,v in zip(lines[::2],lines[1::2])]
+              entities = []
+              active = False
+              record = None
+              for k,v in pairs:
+                  if k == 2 and v == 'ENTITIES':
+                      active = True
+                  elif active and k == 0:
+                      if record:
+                          entities.append(record)
+                      record = None
+                      if v == 'ENDSEC':
+                          break
+                      record = (v, {})
+                  elif active and record is not None and k in (10,20,11,21,40):
+                      record[1][k] = round(float(v),6)
+              segments = []
+              circles = []
+              for typ, p in entities:
+                  if typ == 'LINE':
+                      segments.append(tuple(sorted(((p[10],p[20]),(p[11],p[21])))))
+                  elif typ == 'CIRCLE':
+                      circles.append((p[10],p[20],p[40]))
+              return sorted(segments), sorted(circles)
+          corners = [(0,0),(6000,0),(6000,4000),(0,4000)]
+          expected = sorted(tuple(sorted((a,b))) for a,b in zip(corners,corners[1:]+corners[:1])), [(3000,2000,500)]
+          for name in ('test.dxf','roundtrip.dxf'):
+              assert geometry('report/'+name) == expected, f'Geometry mismatch: {name}'
+          print('PASS: 4 lines, circle and DXF roundtrip coordinates')
+          PY
+      - name: Upload diagnostics and isolated web bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cadcraft-experiment
+          path: report/
+          retention-days: 7
