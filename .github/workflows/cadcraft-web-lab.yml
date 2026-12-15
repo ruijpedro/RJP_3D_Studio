@@ -2,7 +2,7 @@ name: CADCraft integrated web lab
 on:
   push:
     branches: ['experiment/cadcraft']
-    paths: ['.github/workflows/cadcraft-web-lab.yml','src/CadCraftLab.tsx','src/App.tsx']
+    paths: ['.github/workflows/cadcraft-web-lab.yml','src/CadCraftLab.tsx','src/CadBlockLibrary.tsx','src/App.tsx']
   workflow_dispatch:
 permissions:
   contents: read
@@ -81,6 +81,48 @@ jobs:
             await page.screenshot({path:'diagnostics/cad2d.png'});
             await page.getByRole('button',{name:'Voltar ao Studio 3D'}).click();
             await page.getByRole('button',{name:'CAD 2D (Lab)'}).waitFor();
+            await page.getByRole('button',{name:'Blocos CAD',exact:true}).click();
+            const drawing=['0','SECTION','2','HEADER','9','$ACADVER','1','AC1009','0','ENDSEC','0','SECTION','2','ENTITIES','0','LINE','8','0','10','0','20','0','30','0','11','5','21','0','31','0','0','CIRCLE','8','0','10','2','20','1','30','0','40','0.5','0','ENDSEC','0','EOF',''].join('\n');
+            await page.locator('input[accept=".dwg,.dxf"]').setInputFiles({name:'rjp-block-test.dxf',mimeType:'application/dxf',buffer:Buffer.from(drawing)});
+            await page.getByText('1 ficheiro(s) guardado(s)',{exact:false}).waitFor();
+            await page.reload();
+            await page.getByRole('button',{name:'Blocos CAD',exact:true}).click();
+            await page.getByText('rjp-block-test.dxf',{exact:true}).waitFor();
+            await page.getByRole('button',{name:'Abrir no CAD 2D',exact:true}).click();
+            await page.getByText('DXF aberto: rjp-block-test.dxf',{exact:false}).waitFor({timeout:60000});
+            const cad=page.frameLocator('iframe[title="CADCraft 2D"]');
+            const canvas=cad.locator('canvas').first();
+            const call=(cmd,params={})=>canvas.evaluate((_,a)=>window.cadcraft.execute(a.cmd,a.params),{cmd,params});
+            const before=await call('view.get');
+            await page.getByRole('button',{name:'pan.right',exact:true}).click();
+            await page.getByText('PAN.RIGHT executado.',{exact:true}).waitFor();
+            const after=await call('view.get');
+            if(before.height!==after.height||before.center[0]===after.center[0])throw Error('PAN did not preserve scale or change center');
+            await page.getByRole('button',{name:'Blocos',exact:true}).click();
+            await page.getByRole('button',{name:'Selecionar tudo',exact:true}).click();
+            await page.getByText('SELECTALL executado.',{exact:true}).waitFor();
+            await page.getByRole('button',{name:'Copiar seleção',exact:true}).click();
+            await page.getByText('2 objeto(s) copiado(s)',{exact:false}).waitFor();
+            await page.getByRole('button',{name:'Novo DXF',exact:true}).click();
+            await page.getByText('NEW executado.',{exact:true}).waitFor();
+            await page.getByRole('textbox',{name:'Inserção X',exact:true}).fill('12');
+            await page.getByRole('textbox',{name:'Inserção Y',exact:true}).fill('8');
+            await page.getByRole('button',{name:'Colar como bloco',exact:true}).click();
+            await page.getByText('Bloco inserido:',{exact:false}).waitFor();
+            const name=await page.getByRole('textbox',{name:'Nome do bloco',exact:true}).inputValue();
+            if(!name)throw Error('No block returned');
+            await page.getByRole('textbox',{name:'Inserção X',exact:true}).fill('20');
+            await page.getByRole('textbox',{name:'Escala do bloco',exact:true}).fill('2');
+            await page.getByRole('textbox',{name:'Rotação do bloco',exact:true}).fill('90');
+            await page.getByRole('button',{name:'INSERT',exact:true}).click();
+            await page.getByText('INSERT concluído:',{exact:false}).waitFor();
+            const result=await call('document.bytes',{format:'dxf',binary:false});
+            const output=Buffer.from(result.data,'base64').toString('utf8');
+            const count=(output.match(/(?:^|\n)\s*0\s*\r?\nINSERT\s*(?=\r?\n)/g)||[]).length;
+            if(count!==2)throw Error('Expected 2 native INSERT entities, got '+count);
+            await fs.writeFile('diagnostics/block-roundtrip.dxf',output);
+            await page.screenshot({path:'diagnostics/block-insert.png'});
+            console.log('PASS: persisted library DXF, open through native API, PAN, copybase, pasteblock, INSERT and DXF export');
             if(errors.length) throw Error(errors.join('\n'));
             console.log('PASS: navigation, local WASM response, canvas visibility, help and return');
           } finally {
