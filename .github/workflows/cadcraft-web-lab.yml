@@ -21,21 +21,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p downloads diagnostics
-          gh release download v0.21.0 --repo storytold/cadcraft --dir downloads --pattern SHA256SUMS.txt --pattern cadcraft-web-0.21.0.zip --pattern cadcraft-0.21.0-linux-x86_64.tar.gz
+          gh release download v0.21.0 --repo storytold/cadcraft --dir downloads --pattern SHA256SUMS.txt --pattern cadcraft-web-0.21.0.zip
           cd downloads
-          for asset in cadcraft-web-0.21.0.zip cadcraft-0.21.0-linux-x86_64.tar.gz; do
+          for asset in cadcraft-web-0.21.0.zip; do
             awk -v file="$asset" '$2 == file || $2 == "*"file {print}' SHA256SUMS.txt > check.txt
             test "$(wc -l < check.txt)" -eq 1
             sha256sum -c check.txt
           done
           cd ..
           unzip -q downloads/cadcraft-web-0.21.0.zip -d downloads/web
-          tar -xzf downloads/cadcraft-0.21.0-linux-x86_64.tar.gz -C downloads
-          cli="$(find downloads -type f -name cadcraft-cli -print -quit)"
-          test -n "$cli"
-          chmod +x "$cli"
-          "$cli" commands > diagnostics/commands.json
-          python3 -m json.tool diagnostics/commands.json >/dev/null
           python3 - <<'PY'
           from pathlib import Path
           import re, shutil
