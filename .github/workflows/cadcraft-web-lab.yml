@@ -123,6 +123,26 @@ jobs:
             await fs.writeFile('diagnostics/block-roundtrip.dxf',output);
             await page.screenshot({path:'diagnostics/block-insert.png'});
             console.log('PASS: persisted library DXF, open through native API, PAN, copybase, pasteblock, INSERT and DXF export');
+            await page.getByRole('button',{name:'Selecionar tudo',exact:true}).click();
+            await page.getByText('SELECTALL executado.',{exact:true}).waitFor();
+            await page.getByRole('textbox',{name:'Nome do DXF',exact:true}).fill('RJP-Pormenor-Teste');
+            await page.getByRole('button',{name:'WBLOCK · Guardar na biblioteca',exact:true}).click();
+            await page.getByText('WBLOCK: guardado na biblioteca: RJP-Pormenor-Teste.dxf',{exact:false}).waitFor({timeout:60000});
+            await page.getByRole('button',{name:'LISP',exact:true}).click();
+            await page.getByRole('button',{name:'Rotina de teste RJP',exact:true}).click();
+            await page.getByRole('button',{name:'Guardar LSP',exact:true}).click();
+            page.once('dialog',d=>d.accept());
+            await page.getByRole('button',{name:'APPLOAD',exact:true}).click();
+            await page.getByText('APPLOAD concluído.',{exact:false}).waitFor();
+            const lisp=await call('lisp',{code:'(+ 2 3)'});
+            if(lisp.error||String(lisp.value)!=='5')throw Error('LISP evaluation failed: '+JSON.stringify(lisp));
+            await page.getByRole('button',{name:'Voltar ao Studio 3D'}).click();
+            await page.getByRole('button',{name:'Blocos CAD',exact:true}).click();
+            await page.getByText('RJP-Pormenor-Teste.dxf',{exact:true}).waitFor();
+            await page.reload();
+            await page.getByRole('button',{name:'Blocos CAD',exact:true}).click();
+            await page.getByText('RJP-Pormenor-Teste.dxf',{exact:true}).waitFor();
+            console.log('PASS: WBLOCK Web library persistence and APPLOAD/LISP evaluation');
             if(errors.length) throw Error(errors.join('\n'));
             console.log('PASS: navigation, local WASM response, canvas visibility, help and return');
           } finally {
