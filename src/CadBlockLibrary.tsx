@@ -20,6 +20,14 @@ async function request<T>(mode:IDBTransactionMode,op:(s:IDBObjectStore)=>IDBRequ
  })}finally{db.close()}
 }
 const list=()=>request<Entry[]>('readonly',s=>s.getAll())
+export async function saveCadLibraryFile(file:File,category='Pormenores'):Promise<boolean>{
+ if(!/\.(dwg|dxf)$/i.test(file.name)||!file.size||file.size>50*1024*1024)throw new Error('Ficheiro CAD inválido ou superior a 50 MB.')
+ const id=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('')
+ if(await request<Entry|undefined>('readonly',s=>s.get(id)))return false
+ await request('readwrite',s=>s.add({id,name:file.name,category,bytes:file,size:file.size,added:new Date().toISOString()} satisfies Entry))
+ return true
+}
+
 const categories=['Arquitetura','Estruturas','Instalações','Mobiliário','Pormenores','Outros']
 export default function CadBlockLibrary({onReuse,onOpenCad}:{onReuse:(file:File)=>Promise<string>;onOpenCad?:(file:File)=>void}){
  const [entries,setEntries]=useState<Entry[]>([]),[query,setQuery]=useState(''),[category,setCategory]=useState('Arquitetura'),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
@@ -30,10 +38,7 @@ export default function CadBlockLibrary({onReuse,onOpenCad}:{onReuse:(file:File)
   let count=0,ignored=0
   for(const file of files){
    if(!/\.(dwg|dxf)$/i.test(file.name)||!file.size||file.size>50*1024*1024){ignored++;continue}
-   const id=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('')
-   const old=await request<Entry|undefined>('readonly',s=>s.get(id))
-   if(old){ignored++;continue}
-   await request('readwrite',s=>s.add({id,name:file.name,category,bytes:file,size:file.size,added:new Date().toISOString()} satisfies Entry))
+   if(!await saveCadLibraryFile(file,category)){ignored++;continue}
    count++
   }
   setEntries(await list());setMessage(count+' ficheiro(s) guardado(s); '+ignored+' ignorado(s) (duplicados, formato ou tamanho inválido).')
