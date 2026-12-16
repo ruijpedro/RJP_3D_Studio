@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
+import {saveCadLibraryFile} from './CadBlockLibrary'
 
 type CadAPI={execute:(command:string,params:Record<string,unknown>)=>Promise<any>;request:(method:string,params:Record<string,unknown>)=>Promise<any>}
 const groups = [
@@ -18,6 +19,8 @@ function toBase64(file:File):Promise<string>{return new Promise((resolve,reject)
 function value(text:string,label:string){if(!text.trim())throw new Error(label+' obrigatório.');const n=Number(text.replace(',','.'));if(!Number.isFinite(n))throw new Error(label+' inválido.');return n}
 export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:boolean;onClose:()=>void;file?:File|null;onFileHandled?:()=>void}){
   const [help,setHelp]=useState(false),[tools,setTools]=useState(false),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
+  const [exportName,setExportName]=useState('Pormenor'),[lispOpen,setLispOpen]=useState(false),[routine,setRoutine]=useState<{name:string;text:string}|null>(null),[routineOutput,setRoutineOutput]=useState('')
+  const lispInput=useRef<HTMLInputElement>(null)
   const [baseX,setBaseX]=useState('0'),[baseY,setBaseY]=useState('0'),[atX,setAtX]=useState('0'),[atY,setAtY]=useState('0'),[blockName,setBlockName]=useState(''),[scale,setScale]=useState('1'),[angle,setAngle]=useState('0')
   const frame=useRef<HTMLIFrameElement>(null),fileInput=useRef<HTMLInputElement>(null),lastFile=useRef<File|null>(null),lock=useRef(false)
   const src=new URL('./cadcraft/index.html',document.baseURI).href
@@ -62,6 +65,36 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
     if(!result?.handle)throw new Error('A inserção não foi confirmada pelo motor.')
     setMessage('INSERT concluído: '+name+' · entidade '+result.handle)
   })
+  const exportBlock=()=>void run(async api=>{
+    const name=exportName.trim().replace(/[^a-zA-Z0-9_ -]/g,'_').replace(/\.dxf$/i,'')
+    if(!name)throw new Error('Indique um nome para o DXF.')
+    const base=[value(baseX,'Base X'),value(baseY,'Base Y')]
+    const tile=await api.execute('getvar',{name:'TILEMODE'})
+    if(tile.value!==1)throw new Error('Selecione objetos no separador Model.')
+    const units=await api.execute('getvar',{name:'INSUNITS'})
+    const measurement=await api.execute('getvar',{name:'MEASUREMENT'})
+    const copied=await api.execute('copybase',{base})
+    if(!(Number(copied?.copied)>0))throw new Error('Selecione os objetos a exportar.')
+    const created=await api.execute('new',{metric:measurement.value===1,template:'.'})
+    if(!Number.isInteger(created?.index))throw new Error('Não foi possível criar o desenho de exportação.')
+    await api.execute('setvar',{name:'INSUNITS',value:units.value})
+    const pasted=await api.execute('pasteclip',{at:[0,0]})
+    if(!Array.isArray(pasted?.handles)||pasted.handles.length!==copied.copied)throw new Error('A seleção não foi integralmente copiada. Reveja o novo desenho.')
+    const result=await api.execute('document.bytes',{format:'dxf',binary:false,version:2018})
+    if(typeof result?.data!=='string'||!result.data)throw new Error('O motor não devolveu o DXF.')
+    const bytes=Uint8Array.from(atob(result.data),c=>c.charCodeAt(0))
+    const saved=await saveCadLibraryFile(new File([bytes],name+'.dxf',{type:'application/dxf'}))
+    const warnings=Array.isArray(result.warnings)&&result.warnings.length?' Avisos: '+result.warnings.join('; '):''
+    setMessage((saved?'WBLOCK: guardado na biblioteca: ':'WBLOCK: ficheiro já existente na biblioteca: ')+name+'.dxf. O original foi mantido; o novo separador fica aberto para revisão.'+warnings)
+  })
+  const loadRoutine=()=>void run(async api=>{
+    if(!routine)throw new Error('Escolha uma rotina primeiro.')
+    if(!window.confirm('Executar o conteúdo de '+routine.name+' no desenho atual? Use apenas código de confiança e uma cópia do desenho.'))return
+    const result=await api.execute('appload',{name:routine.name,text:routine.text})
+    setRoutineOutput(JSON.stringify(result,null,2))
+    if(result?.error)throw new Error(String(result.error))
+    setMessage('APPLOAD concluído. Comandos novos: '+(Array.isArray(result?.commands)?result.commands.join(', '):'consulte a saída'))
+  })
   return <div data-testid="cadcraft-lab" style={{position:'fixed',inset:0,zIndex:10000,display:open?'flex':'none',flexDirection:'column',background:'#151b23',color:'#f1f5f9',paddingTop:'env(safe-area-inset-top)',paddingBottom:'env(safe-area-inset-bottom)'}}>
     <div style={{display:'flex',gap:6,alignItems:'center',padding:8,flexWrap:'wrap',background:'#202a36'}}>
       <button onClick={onClose} disabled={busy}>Voltar ao Studio 3D</button>
@@ -72,6 +105,7 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
       <button disabled={!ready||busy} onClick={()=>void run(async api=>{await api.request('ui.menu.invoke',{command:'pan'});setMessage('PAN ativado. Arraste na área de desenho; Esc para terminar.')})}>PAN</button>
       {([['pan.left','←'],['pan.right','→'],['pan.up','↑'],['pan.down','↓'],['zoom.in','+'],['zoom.out','−'],['zoom.extents','Enquadrar']] as const).map(([cmd,label])=><button key={cmd} title={cmd} aria-label={cmd} disabled={!ready||busy} onClick={()=>action(cmd)}>{label}</button>)}
       <button onClick={()=>setTools(v=>!v)} aria-expanded={tools}>Blocos</button>
+      <button onClick={()=>setLispOpen(v=>!v)} aria-expanded={lispOpen}>LISP</button>
       <button onClick={()=>setHelp(v=>!v)} aria-expanded={help}>PAN / Comandos</button>
     </div>
     <div role="status" style={{padding:'3px 8px',fontSize:12}}>{busy?'A executar comando…':message||(!ready?'A iniciar motor CAD…':'Motor CAD pronto')}</div>
@@ -92,7 +126,24 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
         <label>Ângulo ° <input aria-label="Rotação do bloco" style={{width:75}} value={angle} onChange={e=>setAngle(e.target.value)}/></label>
         <button disabled={!ready||busy||!blockName.trim()} onClick={insert}>INSERT</button>
       </div>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
+        <label>Nome do DXF <input aria-label="Nome do DXF" value={exportName} onChange={e=>setExportName(e.target.value)}/></label>
+        <button disabled={!ready||busy} onClick={exportBlock}>WBLOCK · Guardar na biblioteca</button>
+      </div>
+      <small>WBLOCK Web: exporta a seleção através de um novo desenho; não apaga os objetos originais. O novo separador permanece aberto.</small>
       <small>Coordenadas e ponto base nas unidades do desenho. Confirme a compatibilidade das unidades entre origem e destino. Os objetos selecionados tornam-se um bloco editável; a fidelidade de blocos dinâmicos e atributos requer validação.</small>
+    </div>}
+    {lispOpen&&<div style={{padding:8,maxHeight:'32vh',overflow:'auto'}}>
+      <b>Rotinas AutoLISP · experimental</b>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+        <button onClick={()=>lispInput.current?.click()} disabled={busy}>Escolher LSP</button>
+        <input hidden ref={lispInput} type="file" accept=".lsp" onChange={async e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(!f)return;try{if(!/\.lsp$/i.test(f.name)||f.size>256*1024)throw new Error('Use um LSP até 256 KB.');setRoutine({name:f.name,text:await f.text()});setRoutineOutput('')}catch(err){setMessage(String(err))}}}/>
+        <button onClick={()=>{setRoutine({name:'RJP_TESTE.lsp',text:'(defun c:RJPTESTE () (princ (+ 2 3)) (princ))'});setRoutineOutput('')}}>Rotina de teste RJP</button>
+        <button disabled={!ready||busy||!routine} onClick={loadRoutine}>APPLOAD</button>
+      </div>
+      {routine&&<><b>{routine.name}</b><pre style={{whiteSpace:'pre-wrap',maxHeight:100,overflow:'auto'}}>{routine.text}</pre></>}
+      {routineOutput&&<pre style={{whiteSpace:'pre-wrap'}}>{routineOutput}</pre>}
+      <small>Execute os comandos carregados na linha de comandos CAD. A compatibilidade AutoLISP é parcial; rotinas ActiveX/VLA de AutoCAD Windows não são consideradas compatíveis com o browser.</small>
     </div>}
     {help&&<div style={{padding:12,maxHeight:'40vh',overflow:'auto',fontSize:14}}>
       <strong>PAN e zoom</strong>
