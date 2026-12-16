@@ -20,7 +20,9 @@ function value(text:string,label:string){if(!text.trim())throw new Error(label+'
 export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:boolean;onClose:()=>void;file?:File|null;onFileHandled?:()=>void}){
   const [help,setHelp]=useState(false),[tools,setTools]=useState(false),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
   const [exportName,setExportName]=useState('Pormenor'),[lispOpen,setLispOpen]=useState(false),[routine,setRoutine]=useState<{name:string;text:string}|null>(null),[routineOutput,setRoutineOutput]=useState('')
+  const [savedRoutines,setSavedRoutines]=useState<Array<{name:string;text:string}>>(()=>{try{const x=JSON.parse(localStorage.getItem('rjp3d:lisp-library')||'[]');return Array.isArray(x)?x.filter(r=>typeof r?.name==='string'&&typeof r?.text==='string'):[]}catch{return[]}})
   const lispInput=useRef<HTMLInputElement>(null)
+  const storeRoutines=(next:Array<{name:string;text:string}>)=>{try{localStorage.setItem('rjp3d:lisp-library',JSON.stringify(next));setSavedRoutines(next);setMessage('Biblioteca LISP atualizada.')}catch(e){setMessage('Não foi possível guardar a rotina: '+String(e))}}
   const [baseX,setBaseX]=useState('0'),[baseY,setBaseY]=useState('0'),[atX,setAtX]=useState('0'),[atY,setAtY]=useState('0'),[blockName,setBlockName]=useState(''),[scale,setScale]=useState('1'),[angle,setAngle]=useState('0')
   const frame=useRef<HTMLIFrameElement>(null),fileInput=useRef<HTMLInputElement>(null),lastFile=useRef<File|null>(null),lock=useRef(false)
   const src=new URL('./cadcraft/index.html',document.baseURI).href
@@ -140,6 +142,9 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
         <input hidden ref={lispInput} type="file" accept=".lsp" onChange={async e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';if(!f)return;try{if(!/\.lsp$/i.test(f.name)||f.size>256*1024)throw new Error('Use um LSP até 256 KB.');setRoutine({name:f.name,text:await f.text()});setRoutineOutput('')}catch(err){setMessage(String(err))}}}/>
         <button onClick={()=>{setRoutine({name:'RJP_TESTE.lsp',text:'(defun c:RJPTESTE () (princ (+ 2 3)) (princ))'});setRoutineOutput('')}}>Rotina de teste RJP</button>
         <button disabled={!ready||busy||!routine} onClick={loadRoutine}>APPLOAD</button>
+        <button disabled={busy||!routine} onClick={()=>{if(!routine)return;const found=savedRoutines.find(r=>r.name===routine.name);if(found&&!confirm('Substituir a rotina guardada?'))return;storeRoutines([...savedRoutines.filter(r=>r.name!==routine.name),routine])}}>Guardar LSP</button>
+        <select aria-label="Rotinas guardadas" value={savedRoutines.some(r=>r.name===routine?.name)?routine?.name:''} onChange={e=>{const r=savedRoutines.find(x=>x.name===e.target.value);if(r){setRoutine(r);setRoutineOutput('')}}}><option value="">Rotinas guardadas</option>{savedRoutines.map(r=><option key={r.name} value={r.name}>{r.name}</option>)}</select>
+        <button disabled={busy||!routine||!savedRoutines.some(r=>r.name===routine.name)} onClick={()=>{if(routine&&confirm('Remover rotina da biblioteca?'))storeRoutines(savedRoutines.filter(r=>r.name!==routine.name))}}>Remover LSP</button>
       </div>
       {routine&&<><b>{routine.name}</b><pre style={{whiteSpace:'pre-wrap',maxHeight:100,overflow:'auto'}}>{routine.text}</pre></>}
       {routineOutput&&<pre style={{whiteSpace:'pre-wrap'}}>{routineOutput}</pre>}
