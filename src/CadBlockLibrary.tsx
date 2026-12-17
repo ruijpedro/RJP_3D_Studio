@@ -31,7 +31,7 @@ export async function saveCadLibraryFile(file:File,category='Pormenores'):Promis
 }
 
 const categories=['Arquitetura','Estruturas','Instalações','Mobiliário','Hidráulica','Drenagem','Eletricidade','Ferrovia','Pormenores','Outros']
-export default function CadBlockLibrary({onReuse,onOpenCad}:{onReuse:(file:File)=>Promise<string>;onOpenCad?:(file:File)=>void}){
+export default function CadBlockLibrary({onReuse,onOpenCad}:{onReuse?:(file:File)=>Promise<string>;onOpenCad?:(file:File)=>void}){
  const [entries,setEntries]=useState<Entry[]>([]),[query,setQuery]=useState(''),[category,setCategory]=useState('Arquitetura'),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
  const input=useRef<HTMLInputElement>(null)
  const [showStandard,setShowStandard]=useState(false),[filter,setFilter]=useState('Todas')
@@ -60,7 +60,7 @@ export default function CadBlockLibrary({onReuse,onOpenCad}:{onReuse:(file:File)
   <p role="status">{message}</p><small>{entries.length} ficheiro(s) · armazenamento local do browser · até 50 MB por ficheiro · mantenha cópias de segurança.</small>
   <div style={{display:'grid',gap:8,marginTop:12}}>{visible.map(entry=><article key={entry.id} style={{border:'1px solid #77808c',borderRadius:8,padding:12}}>
    <b>{entry.name}</b><p>{entry.category} · {(entry.size/1024).toFixed(1)} KB</p>
-   <div className="row"><button disabled={busy} onClick={()=>void run(async()=>setMessage(await onReuse(new File([entry.bytes],entry.name))))}>Usar como referência</button>{onOpenCad&&/\.dxf$/i.test(entry.name)&&<button disabled={busy} onClick={()=>onOpenCad(new File([entry.bytes],entry.name))}>Abrir no CAD 2D</button>}<button onClick={()=>download(entry)}>Descarregar original</button><button disabled={busy} onClick={()=>{if(confirm('Remover '+entry.name+' da biblioteca local?'))void run(async()=>{await request('readwrite',s=>s.delete(entry.id));setEntries(await list())})}}>Remover</button></div>
+   <div className="row">{onReuse&&<button disabled={busy} onClick={()=>void run(async()=>setMessage(await onReuse(new File([entry.bytes],entry.name))))}>Usar como referência</button>}{onOpenCad&&/\.dxf$/i.test(entry.name)&&<button disabled={busy} onClick={()=>onOpenCad(new File([entry.bytes],entry.name))}>Abrir no CAD 2D</button>}<button onClick={()=>download(entry)}>Descarregar original</button><button disabled={busy} onClick={()=>{if(confirm('Remover '+entry.name+' da biblioteca local?'))void run(async()=>{await request('readwrite',s=>s.delete(entry.id));setEntries(await list())})}}>Remover</button></div>
   </article>)}{!visible.length&&<p>Não existem ficheiros nesta pesquisa.</p>}</div>
   <p>Abra um DXF diretamente no CAD 2D, selecione os objetos, copie com ponto base e cole como bloco no desenho de destino. Para DWG, mantenha o original e converta para DXF antes de editar. A fidelidade dos blocos dinâmicos ainda não está validada.</p>
  </section>
