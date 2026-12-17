@@ -20,6 +20,7 @@ function toBase64(file:File):Promise<string>{return new Promise((resolve,reject)
 function value(text:string,label:string){if(!text.trim())throw new Error(label+' obrigatório.');const n=Number(text.replace(',','.'));if(!Number.isFinite(n))throw new Error(label+' inválido.');return n}
 export default function CadCraftLab({open,onClose,file,onFileHandled,standalone=false}:{open:boolean;onClose:()=>void;file?:File|null;onFileHandled?:()=>void;standalone?:boolean}){
   const [help,setHelp]=useState(false),[tools,setTools]=useState(false),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
+  const [saveName,setSaveName]=useState('Desenho'),[filesOpen,setFilesOpen]=useState(false),[drawingUnits,setDrawingUnits]=useState('4')
   const [precision,setPrecision]=useState(false),[editing,setEditing]=useState(false),[step,setStep]=useState('0.05'),[polarAngle,setPolarAngle]=useState('5')
   const [exportName,setExportName]=useState('Pormenor'),[lispOpen,setLispOpen]=useState(false),[routine,setRoutine]=useState<{name:string;text:string}|null>(null),[routineOutput,setRoutineOutput]=useState('')
   const lispKey=standalone?'rjp-cad-studio:lisp-library':'rjp3d:lisp-library'
@@ -54,6 +55,23 @@ export default function CadCraftLab({open,onClose,file,onFileHandled,standalone=
   },[open,ready,busy,file,onFileHandled])
   const action=(command:string,params:Record<string,unknown>={})=>void run(async api=>{
     await api.execute(command,params);setMessage(command.toUpperCase()+' executado.')
+  })
+  const saveDrawing=()=>void run(async api=>{
+    const name=saveName.trim().replace(/\.dxf$/i,'').replace(/[\\/:*?"<>|]/g,'_')
+    if(!name)throw new Error('Indique um nome para o desenho.')
+    const result=await api.execute('document.bytes',{format:'dxf',binary:false,version:2018})
+    if(typeof result?.data!=='string'||!result.data)throw new Error('O motor não devolveu o DXF.')
+    const bytes=Uint8Array.from(atob(result.data),c=>c.charCodeAt(0))
+    const saved=await saveCadLibraryFile(new File([bytes],name+'.dxf',{type:'application/dxf'}),'Desenhos')
+    setMessage((saved?'Desenho guardado: ':'Cópia idêntica já guardada: ')+name+'.dxf')
+  })
+  const applyUnits=()=>void run(async api=>{
+    if(!confirm('Alterar a unidade declarada do desenho? A geometria existente NÃO será redimensionada.'))return
+    const code=Number(drawingUnits)
+    await api.execute('setvar',{name:'INSUNITS',value:code})
+    const actual=await api.execute('getvar',{name:'INSUNITS'})
+    if(actual.value!==code)throw new Error('A unidade não foi confirmada.')
+    setMessage('Unidade do desenho: '+({4:'mm',5:'cm',6:'m'} as Record<number,string>)[code]+'. Geometria inalterada.')
   })
   const toggleDraft=(cmd:string)=>void run(async api=>{
     const result=await api.execute(cmd,{})
@@ -179,7 +197,7 @@ export default function CadCraftLab({open,onClose,file,onFileHandled,standalone=
     setMessage('APPLOAD concluído. Comandos novos: '+(Array.isArray(result?.commands)?result.commands.join(', '):'consulte a saída'))
   })
   return <div data-testid="cadcraft-lab" style={{position:'fixed',inset:0,zIndex:10000,display:open?'flex':'none',flexDirection:'column',background:'#151b23',color:'#f1f5f9',paddingTop:'env(safe-area-inset-top)',paddingBottom:'env(safe-area-inset-bottom)'}}>
-    <div style={{display:'flex',gap:6,alignItems:'center',padding:8,flexWrap:'wrap',background:'#202a36'}}>
+    <div className={standalone?"cad-editor-toolbar":undefined} style={{display:'flex',gap:6,alignItems:'center',padding:8,flexWrap:'wrap',background:'#202a36'}}>
       <button onClick={onClose} disabled={busy}>{standalone?'Biblioteca CAD':'Voltar ao Studio 3D'}</button>
       <strong style={{display:"inline-flex",alignItems:"center",gap:8}}>{standalone&&<img src={cadSymbol} alt="Símbolo RJP CAD" width={36} height={36} style={{borderRadius:6}}/>}{standalone?'RJP CAD Studio':'CAD 2D · Experimental'}</strong>
       <button disabled={!ready||busy} onClick={()=>action('new',{metric:true,template:'.'})}>Novo DXF</button>
@@ -187,13 +205,24 @@ export default function CadCraftLab({open,onClose,file,onFileHandled,standalone=
       <input ref={fileInput} hidden type="file" accept=".dxf" onChange={e=>{const f=e.target.files?.[0];e.currentTarget.value='';if(f)void run(api=>openDrawing(api,f))}}/>
       <button disabled={!ready||busy} onClick={()=>void run(async api=>{await api.request('ui.menu.invoke',{command:'pan'});setMessage('PAN ativado. Arraste na área de desenho; Esc para terminar.')})}>PAN</button>
       {([['pan.left','←'],['pan.right','→'],['pan.up','↑'],['pan.down','↓'],['zoom.in','+'],['zoom.out','−'],['zoom.extents','Enquadrar']] as const).map(([cmd,label])=><button key={cmd} title={cmd} aria-label={cmd} disabled={!ready||busy} onClick={()=>action(cmd)}>{label}</button>)}
-      <button onClick={()=>setTools(v=>!v)} aria-expanded={tools}>Blocos</button>
-      <button onClick={()=>setLispOpen(v=>!v)} aria-expanded={lispOpen}>LISP</button>
-      <button onClick={()=>{setPrecision(v=>!v);setEditing(false)}} aria-expanded={precision}>Precisão</button>
-      <button onClick={()=>{setEditing(v=>!v);setPrecision(false)}} aria-expanded={editing}>Desenho / Edição</button>
-      <button onClick={()=>setHelp(v=>!v)} aria-expanded={help}>PAN / Comandos</button>
+      {standalone&&<button onClick={()=>{setFilesOpen(v=>!v);setTools(false);setPrecision(false);setEditing(false);setLispOpen(false);setHelp(false)}} aria-expanded={filesOpen}>Ficheiro</button>}
+      <button onClick={()=>{setTools(v=>!v);if(standalone){setFilesOpen(false);setPrecision(false);setEditing(false);setLispOpen(false);setHelp(false)}}} aria-expanded={tools}>Blocos</button>
+      <button onClick={()=>{setLispOpen(v=>!v);if(standalone){setFilesOpen(false);setTools(false);setPrecision(false);setEditing(false);setHelp(false)}}} aria-expanded={lispOpen}>LISP</button>
+      <button onClick={()=>{setPrecision(v=>!v);setEditing(false);if(standalone){setFilesOpen(false);setTools(false);setLispOpen(false);setHelp(false)}}} aria-expanded={precision}>Precisão</button>
+      <button onClick={()=>{setEditing(v=>!v);setPrecision(false);if(standalone){setFilesOpen(false);setTools(false);setLispOpen(false);setHelp(false)}}} aria-expanded={editing}>Desenho / Edição</button>
+      <button onClick={()=>{setHelp(v=>!v);if(standalone){setFilesOpen(false);setTools(false);setPrecision(false);setEditing(false);setLispOpen(false)}}} aria-expanded={help}>PAN / Comandos</button>
     </div>
     <div role="status" style={{padding:'3px 8px',fontSize:12}}>{busy?'A executar comando…':message||(!ready?'A iniciar motor CAD…':'Motor CAD pronto')}</div>
+    {standalone&&filesOpen&&<div style={{padding:8,maxHeight:'32vh',overflow:'auto'}}>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+        <label>Nome do desenho <input aria-label="Nome do desenho" value={saveName} onChange={e=>setSaveName(e.target.value)}/></label>
+        <button disabled={!ready||busy} onClick={saveDrawing}>Guardar desenho DXF</button>
+        <button disabled={!ready||busy} onClick={()=>void run(async api=>{const r=await api.execute('getvar',{name:'INSUNITS'});setDrawingUnits(String(r.value));setMessage('INSUNITS: '+r.value)})}>Consultar unidades</button>
+        <label>Unidade <select aria-label="Unidade do desenho" value={drawingUnits} onChange={e=>setDrawingUnits(e.target.value)}><option value="4">Milímetros</option><option value="5">Centímetros</option><option value="6">Metros</option>{!['4','5','6'].includes(drawingUnits)&&<option value={drawingUnits} disabled>Outra / não definida ({drawingUnits})</option>}</select></label>
+        <button disabled={!ready||busy||!['4','5','6'].includes(drawingUnits)} onClick={applyUnits}>Definir unidades</button>
+      </div>
+      <small>As cópias DXF ficam na biblioteca local, categoria Desenhos. Descarregue o ficheiro original na biblioteca para guardar uma cópia externa. Não existe gravação automática.</small>
+    </div>}
     {precision&&<div style={{padding:8,maxHeight:'30vh',overflow:'auto'}}>
       <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
         {['osnap','ortho','grid','snap','polar','otrack','dynmode'].map(cmd=><button key={cmd} disabled={!ready||busy} onClick={()=>toggleDraft(cmd)}>{cmd.toUpperCase()}</button>)}
