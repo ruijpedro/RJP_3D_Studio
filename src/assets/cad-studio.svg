@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <rect id="background" width="108" height="108" fill="#10243a"/>
+  <g fill="none" stroke="#47728f" stroke-width=".5" opacity=".8">
+    <path d="M22 22H86V86H22Z M22 38H86 M22 54H86 M22 70H86 M38 22V86 M54 22V86 M70 22V86"/>
+  </g>
+  <g fill="none" stroke="#42cef3" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M27 67V37H81 M27 67H81 M27 37L24 40 M27 37L30 40 M81 37L78 34 M81 37L78 40"/>
+    <path d="M25 67H29 M81 65V69"/>
+  </g>
+  <g fill="none" stroke="#f4faff" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M34 59V44H40Q46 44 46 49Q46 54 40 54H34 M40 54L47 59"/>
+    <path d="M53 44H60V56Q60 60 55 60Q50 60 50 56"/>
+    <path d="M66 59V44H72Q78 44 78 49Q78 54 72 54H66"/>
+  </g>
+  <g fill="#42cef3"><circle cx="27" cy="37" r="2"/><circle cx="81" cy="37" r="2"/><circle cx="27" cy="67" r="2"/><circle cx="81" cy="67" r="2"/></g>
+  <g fill="none" stroke="#bcecfb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M47 75H41V82H47 M50 82L54 75L58 82 M51.5 79H56.5 M62 75H66Q70 75 70 78.5Q70 82 66 82H62Z"/>
+  </g>
+</svg>
