@@ -2,7 +2,7 @@ name: RJP CAD Studio standalone
 on:
   push:
     branches: ['experiment/cadcraft']
-    paths: ['.github/workflows/cad-standalone.yml','cad-studio.html','vite.cad.config.ts','scripts/build-cad-standalone.mjs','src/cad-main.tsx','src/cad-standalone.css','src/CadCraftLab.tsx','src/CadBlockLibrary.tsx','src/standardCadBlocks.ts']
+    paths: ['.github/workflows/cad-standalone.yml','cad-studio.html','vite.cad.config.ts','scripts/build-cad-standalone.mjs','src/cad-main.tsx','src/cad-standalone.css','src/CadCraftLab.tsx','src/CadBlockLibrary.tsx','src/standardCadBlocks.ts','src/assets/cad-studio.svg','scripts/generate-cad-brand.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,6 +40,10 @@ jobs:
           if [ -f package-lock.json ]; then npm ci; else npm install; fi
           npm run typecheck
           node scripts/build-cad-standalone.mjs
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-cairosvg python3-pil
+          /usr/bin/python3 scripts/generate-cad-brand.py web
+          test -s dist-cad/cad-icon-512.png
           test -s dist-cad/index.html
           npm install --no-save --package-lock=false playwright@1.51.1
           npx playwright install --with-deps chromium
@@ -58,6 +62,11 @@ jobs:
             await page.goto('http://127.0.0.1:4173/');
             if(await page.title()!=='RJP CAD Studio')throw Error('Incorrect app identity');
             await page.getByText('Motor CAD pronto',{exact:true}).waitFor({timeout:60000});
+            await page.getByRole('img',{name:'Símbolo RJP CAD',exact:true}).waitFor({state:'visible'});
+            const brand=await page.getByRole('img',{name:'Símbolo RJP CAD',exact:true}).evaluate(img=>img.complete&&img.naturalWidth>0);
+            if(!brand)throw Error('Missing header brand');
+            const manifest=await page.request.get('http://127.0.0.1:4173/manifest.webmanifest');
+            if(!manifest.ok()||(await manifest.json()).name!=='RJP CAD Studio')throw Error('Missing WebApp identity');
             const canvas=page.frameLocator('iframe[title="CADCraft 2D"]').locator('canvas').first();
             await canvas.waitFor({state:'visible',timeout:60000});
             const call=(cmd,params={})=>canvas.evaluate((_,a)=>window.cadcraft.execute(a.cmd,a.params),{cmd,params});
@@ -121,6 +130,13 @@ jobs:
           npx cap add android
           npx cap sync android
           grep -q 'pt.rjp.cadstudio' android/app/build.gradle
+      - name: Apply RJP CAD Studio identity
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-cairosvg python3-pil
+          /usr/bin/python3 scripts/generate-cad-brand.py android
+          grep -q 'rjp_cad_foreground' android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          test -s android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
       - name: Compile independent debug APK
         working-directory: android
         run: |
