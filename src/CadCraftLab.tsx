@@ -17,13 +17,14 @@ function toBase64(file:File):Promise<string>{return new Promise((resolve,reject)
  reader.readAsDataURL(file)
 })}
 function value(text:string,label:string){if(!text.trim())throw new Error(label+' obrigatório.');const n=Number(text.replace(',','.'));if(!Number.isFinite(n))throw new Error(label+' inválido.');return n}
-export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:boolean;onClose:()=>void;file?:File|null;onFileHandled?:()=>void}){
+export default function CadCraftLab({open,onClose,file,onFileHandled,standalone=false}:{open:boolean;onClose:()=>void;file?:File|null;onFileHandled?:()=>void;standalone?:boolean}){
   const [help,setHelp]=useState(false),[tools,setTools]=useState(false),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
   const [precision,setPrecision]=useState(false),[editing,setEditing]=useState(false),[step,setStep]=useState('0.05'),[polarAngle,setPolarAngle]=useState('5')
   const [exportName,setExportName]=useState('Pormenor'),[lispOpen,setLispOpen]=useState(false),[routine,setRoutine]=useState<{name:string;text:string}|null>(null),[routineOutput,setRoutineOutput]=useState('')
-  const [savedRoutines,setSavedRoutines]=useState<Array<{name:string;text:string}>>(()=>{try{const x=JSON.parse(localStorage.getItem('rjp3d:lisp-library')||'[]');return Array.isArray(x)?x.filter(r=>typeof r?.name==='string'&&typeof r?.text==='string'):[]}catch{return[]}})
+  const lispKey=standalone?'rjp-cad-studio:lisp-library':'rjp3d:lisp-library'
+  const [savedRoutines,setSavedRoutines]=useState<Array<{name:string;text:string}>>(()=>{try{const x=JSON.parse(localStorage.getItem(lispKey)||'[]');return Array.isArray(x)?x.filter(r=>typeof r?.name==='string'&&typeof r?.text==='string'):[]}catch{return[]}})
   const lispInput=useRef<HTMLInputElement>(null)
-  const storeRoutines=(next:Array<{name:string;text:string}>)=>{try{localStorage.setItem('rjp3d:lisp-library',JSON.stringify(next));setSavedRoutines(next);setMessage('Biblioteca LISP atualizada.')}catch(e){setMessage('Não foi possível guardar a rotina: '+String(e))}}
+  const storeRoutines=(next:Array<{name:string;text:string}>)=>{try{localStorage.setItem(lispKey,JSON.stringify(next));setSavedRoutines(next);setMessage('Biblioteca LISP atualizada.')}catch(e){setMessage('Não foi possível guardar a rotina: '+String(e))}}
   const [copiedDefinition,setCopiedDefinition]=useState<{name:string;units:number}|null>(null)
   const [namedBlocks,setNamedBlocks]=useState<Array<{name:string;references?:number}>>([]),[rows,setRows]=useState('2'),[cols,setCols]=useState('2'),[rowGap,setRowGap]=useState('1'),[colGap,setColGap]=useState('1')
   const [baseX,setBaseX]=useState('0'),[baseY,setBaseY]=useState('0'),[atX,setAtX]=useState('0'),[atY,setAtY]=useState('0'),[blockName,setBlockName]=useState(''),[scale,setScale]=useState('1'),[angle,setAngle]=useState('0')
@@ -178,8 +179,8 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
   })
   return <div data-testid="cadcraft-lab" style={{position:'fixed',inset:0,zIndex:10000,display:open?'flex':'none',flexDirection:'column',background:'#151b23',color:'#f1f5f9',paddingTop:'env(safe-area-inset-top)',paddingBottom:'env(safe-area-inset-bottom)'}}>
     <div style={{display:'flex',gap:6,alignItems:'center',padding:8,flexWrap:'wrap',background:'#202a36'}}>
-      <button onClick={onClose} disabled={busy}>Voltar ao Studio 3D</button>
-      <strong>CAD 2D · Experimental</strong>
+      <button onClick={onClose} disabled={busy}>{standalone?'Biblioteca CAD':'Voltar ao Studio 3D'}</button>
+      <strong>{standalone?'RJP CAD Studio':'CAD 2D · Experimental'}</strong>
       <button disabled={!ready||busy} onClick={()=>action('new',{metric:true,template:'.'})}>Novo DXF</button>
       <button disabled={!ready||busy} onClick={()=>fileInput.current?.click()}>Abrir DXF</button>
       <input ref={fileInput} hidden type="file" accept=".dxf" onChange={e=>{const f=e.target.files?.[0];e.currentTarget.value='';if(f)void run(api=>openDrawing(api,f))}}/>
