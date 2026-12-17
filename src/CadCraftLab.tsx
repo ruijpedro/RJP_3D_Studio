@@ -24,6 +24,7 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
   const [savedRoutines,setSavedRoutines]=useState<Array<{name:string;text:string}>>(()=>{try{const x=JSON.parse(localStorage.getItem('rjp3d:lisp-library')||'[]');return Array.isArray(x)?x.filter(r=>typeof r?.name==='string'&&typeof r?.text==='string'):[]}catch{return[]}})
   const lispInput=useRef<HTMLInputElement>(null)
   const storeRoutines=(next:Array<{name:string;text:string}>)=>{try{localStorage.setItem('rjp3d:lisp-library',JSON.stringify(next));setSavedRoutines(next);setMessage('Biblioteca LISP atualizada.')}catch(e){setMessage('Não foi possível guardar a rotina: '+String(e))}}
+  const [namedBlocks,setNamedBlocks]=useState<Array<{name:string;references?:number}>>([]),[rows,setRows]=useState('2'),[cols,setCols]=useState('2'),[rowGap,setRowGap]=useState('1'),[colGap,setColGap]=useState('1')
   const [baseX,setBaseX]=useState('0'),[baseY,setBaseY]=useState('0'),[atX,setAtX]=useState('0'),[atY,setAtY]=useState('0'),[blockName,setBlockName]=useState(''),[scale,setScale]=useState('1'),[angle,setAngle]=useState('0')
   const frame=useRef<HTMLIFrameElement>(null),fileInput=useRef<HTMLInputElement>(null),lastFile=useRef<File|null>(null),lock=useRef(false)
   const src=new URL('./cadcraft/index.html',document.baseURI).href
@@ -84,6 +85,30 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
     const result=await api.execute('insert',{name,at:[value(atX,'X'),value(atY,'Y')],scale:factor,rotation:value(angle,'Rotação')})
     if(!result?.handle)throw new Error('A inserção não foi confirmada pelo motor.')
     setMessage('INSERT concluído: '+name+' · entidade '+result.handle)
+  })
+  const refreshBlocks=async(api:CadAPI)=>{
+    const result=await api.execute('blockspalette',{references:true})
+    if(!Array.isArray(result?.blocks))throw new Error('Lista de blocos não confirmada.')
+    setNamedBlocks(result.blocks.filter((b:any)=>typeof b?.name==='string'))
+    return result
+  }
+  const createBlock=()=>void run(async api=>{
+    const name=blockName.trim()
+    if(!name||name.startsWith('*'))throw new Error('Indique um nome válido para o bloco.')
+    const list=await refreshBlocks(api)
+    if(list.blocks.some((b:any)=>String(b.name).toLowerCase()===name.toLowerCase()))throw new Error('Já existe um bloco com esse nome. Escolha outro.')
+    const result=await api.execute('block',{name,base:[value(baseX,'Base X'),value(baseY,'Base Y')],keep:'convert'})
+    if(!result?.block||!result?.insert)throw new Error('Selecione objetos válidos para criar o bloco.')
+    await refreshBlocks(api)
+    setMessage('BLOCK criado: '+name)
+  })
+  const arrayInsert=()=>void run(async api=>{
+    const name=blockName.trim(),factor=value(scale,'Escala'),r=value(rows,'Linhas'),c=value(cols,'Colunas'),dy=value(rowGap,'Passo Y'),dx=value(colGap,'Passo X')
+    if(!name||factor<=0||!Number.isInteger(r)||!Number.isInteger(c)||r<1||c<1||r*c>1000||(r>1&&dy===0)||(c>1&&dx===0))throw new Error('Escala positiva, passos não nulos e 1 a 1000 posições inteiras.')
+    const result=await api.execute('minsert',{name,at:[value(atX,'X'),value(atY,'Y')],scale:factor,rotation:value(angle,'Rotação'),rows:r,columns:c,rowSpacing:dy,columnSpacing:dx})
+    if(!result?.handle)throw new Error('MINSERT não confirmado.')
+    await refreshBlocks(api)
+    setMessage('MINSERT concluído: '+r+' × '+c+' posições.')
   })
   const exportBlock=()=>void run(async api=>{
     const name=exportName.trim().replace(/\.dxf$/i,'').replace(/[^a-zA-Z0-9_ -]/g,'_')
@@ -154,6 +179,12 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
     {tools&&<div style={{padding:8,maxHeight:'38vh',overflow:'auto',fontSize:13}}>
       <p>Origem: abra um DXF, selecione os objetos e copie com um ponto base. Depois escolha o separador do desenho de destino e cole como bloco.</p>
       <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+        <button disabled={!ready||busy} onClick={()=>void run(async api=>{const r=await refreshBlocks(api);setMessage(r.blocks.length+' definições de bloco no desenho atual.')})}>Atualizar blocos do desenho</button>
+        <select aria-label="Blocos do desenho" value={namedBlocks.some(b=>b.name===blockName)?blockName:''} onChange={e=>setBlockName(e.target.value)}><option value="">Escolher bloco existente</option>{namedBlocks.map(b=><option key={b.name} value={b.name}>{b.name}{b.references===undefined?'':' ('+b.references+' ref.)'}</option>)}</select>
+        <button disabled={!ready||busy||!blockName.trim()} onClick={createBlock}>BLOCK · Criar da seleção</button>
+        <button disabled={!ready||busy} onClick={()=>interactive('explode')}>EXPLODE</button>
+      </div>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
         <label>Base X <input aria-label="Base X" style={{width:75}} value={baseX} onChange={e=>setBaseX(e.target.value)}/></label>
         <label>Base Y <input aria-label="Base Y" style={{width:75}} value={baseY} onChange={e=>setBaseY(e.target.value)}/></label>
         <button disabled={!ready||busy} onClick={()=>action('selectall')}>Selecionar tudo</button>
@@ -172,6 +203,14 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
         <label>Nome do DXF <input aria-label="Nome do DXF" value={exportName} onChange={e=>setExportName(e.target.value)}/></label>
         <button disabled={!ready||busy} onClick={exportBlock}>WBLOCK · Guardar na biblioteca</button>
       </div>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
+        <label>Linhas <input aria-label="Linhas MINSERT" style={{width:60}} value={rows} onChange={e=>setRows(e.target.value)}/></label>
+        <label>Colunas <input aria-label="Colunas MINSERT" style={{width:60}} value={cols} onChange={e=>setCols(e.target.value)}/></label>
+        <label>Passo X <input aria-label="Passo X MINSERT" style={{width:65}} value={colGap} onChange={e=>setColGap(e.target.value)}/></label>
+        <label>Passo Y <input aria-label="Passo Y MINSERT" style={{width:65}} value={rowGap} onChange={e=>setRowGap(e.target.value)}/></label>
+        <button disabled={!ready||busy||!blockName.trim()} onClick={arrayInsert}>MINSERT · Repetir</button>
+      </div>
+      <small>Atualize a lista após mudar de desenho. MINSERT usa as unidades e os eixos locais do bloco rodado.</small>
       <small>WBLOCK Web: exporta a seleção através de um novo desenho; não apaga os objetos originais. O novo separador permanece aberto.</small>
       <small>Coordenadas e ponto base nas unidades do desenho. Confirme a compatibilidade das unidades entre origem e destino. Os objetos selecionados tornam-se um bloco editável; a fidelidade de blocos dinâmicos e atributos requer validação.</small>
     </div>}
