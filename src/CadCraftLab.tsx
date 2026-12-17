@@ -24,6 +24,7 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
   const [savedRoutines,setSavedRoutines]=useState<Array<{name:string;text:string}>>(()=>{try{const x=JSON.parse(localStorage.getItem('rjp3d:lisp-library')||'[]');return Array.isArray(x)?x.filter(r=>typeof r?.name==='string'&&typeof r?.text==='string'):[]}catch{return[]}})
   const lispInput=useRef<HTMLInputElement>(null)
   const storeRoutines=(next:Array<{name:string;text:string}>)=>{try{localStorage.setItem('rjp3d:lisp-library',JSON.stringify(next));setSavedRoutines(next);setMessage('Biblioteca LISP atualizada.')}catch(e){setMessage('Não foi possível guardar a rotina: '+String(e))}}
+  const [copiedDefinition,setCopiedDefinition]=useState<{name:string;units:number}|null>(null)
   const [namedBlocks,setNamedBlocks]=useState<Array<{name:string;references?:number}>>([]),[rows,setRows]=useState('2'),[cols,setCols]=useState('2'),[rowGap,setRowGap]=useState('1'),[colGap,setColGap]=useState('1')
   const [baseX,setBaseX]=useState('0'),[baseY,setBaseY]=useState('0'),[atX,setAtX]=useState('0'),[atY,setAtY]=useState('0'),[blockName,setBlockName]=useState(''),[scale,setScale]=useState('1'),[angle,setAngle]=useState('0')
   const frame=useRef<HTMLIFrameElement>(null),fileInput=useRef<HTMLInputElement>(null),lastFile=useRef<File|null>(null),lock=useRef(false)
@@ -70,6 +71,7 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
     setMessage(cmd.toUpperCase()+' · siga os pedidos na linha de comandos CAD.')
   })
   const copy=()=>void run(async api=>{
+    setCopiedDefinition(null)
     const result=await api.execute('copybase',{base:[value(baseX,'Base X'),value(baseY,'Base Y')]})
     if(!(Number(result?.copied)>0))throw new Error('Selecione objetos no desenho de origem antes de copiar.')
     setMessage(result.copied+' objeto(s) copiado(s). Mude para o desenho de destino e cole como bloco.')
@@ -104,10 +106,13 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
   })
   // Export one named definition from a temporary copy, never from the user's live source.
   const copyNamedDefinition=()=>void run(async api=>{
+    setCopiedDefinition(null)
     const name=blockName.trim()
     if(!name||name.startsWith('*'))throw new Error('Escolha uma definição de bloco existente.')
     const list=await refreshBlocks(api)
     if(!list.blocks.some((b:any)=>String(b.name)===name))throw new Error('O bloco não existe no desenho atual.')
+    const units=await api.execute('getvar',{name:'INSUNITS'})
+    if(!Number.isInteger(units.value))throw new Error('Unidades do desenho não confirmadas.')
     const original=await api.execute('document.bytes',{format:'dxf',binary:false,version:2018})
     if(typeof original?.data!=='string'||!original.data)throw new Error('Não foi possível criar a cópia de trabalho.')
     const temp=await api.execute('open',{name:'RJP-extracao-bloco.dxf',data:original.data})
@@ -117,10 +122,16 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
     if(!ref?.handle)throw new Error('Não foi possível materializar a definição.')
     const copied=await api.execute('copybase',{handles:[ref.handle],base:[0,0]})
     if(copied?.copied!==1)throw new Error('A cópia do bloco não foi confirmada.')
+    setCopiedDefinition({name,units:units.value})
     // Keep the temporary drawing open for inspection, preserving all other open tabs.
     setMessage('Definição copiada: '+name+'. Selecione o desenho de destino e utilize Colar bloco individual. A origem não foi alterada.')
   })
   const pasteNamedDefinition=()=>void run(async api=>{
+    if(!copiedDefinition)throw new Error('Copie primeiro uma definição individual.')
+    const units=await api.execute('getvar',{name:'INSUNITS'})
+    if(units.value!==copiedDefinition.units)throw new Error('As unidades de origem e destino são diferentes. Não foi feita qualquer inserção.')
+    const list=await refreshBlocks(api)
+    if(list.blocks.some((b:any)=>String(b.name).toLowerCase()===copiedDefinition.name.toLowerCase()))throw new Error('Já existe um bloco com esse nome no destino. Verifique a definição e utilize INSERT, ou escolha outro desenho.')
     const result=await api.execute('pasteclip',{at:[value(atX,'X'),value(atY,'Y')]})
     if(!Array.isArray(result?.handles)||result.handles.length!==1)throw new Error('Esperava uma única referência. Verifique a seleção e o resultado.')
     await refreshBlocks(api)
@@ -135,6 +146,7 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
     setMessage('MINSERT concluído: '+r+' × '+c+' posições.')
   })
   const exportBlock=()=>void run(async api=>{
+    setCopiedDefinition(null)
     const name=exportName.trim().replace(/\.dxf$/i,'').replace(/[^a-zA-Z0-9_ -]/g,'_')
     if(!name)throw new Error('Indique um nome para o DXF.')
     const base=[value(baseX,'Base X'),value(baseY,'Base Y')]
@@ -207,7 +219,7 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
         <select aria-label="Blocos do desenho" value={namedBlocks.some(b=>b.name===blockName)?blockName:''} onChange={e=>setBlockName(e.target.value)}><option value="">Escolher bloco existente</option>{namedBlocks.map(b=><option key={b.name} value={b.name}>{b.name}{b.references===undefined?'':' ('+b.references+' ref.)'}</option>)}</select>
         <button disabled={!ready||busy||!blockName.trim()} onClick={createBlock}>BLOCK · Criar da seleção</button>
         <button disabled={!ready||busy||!namedBlocks.some(b=>b.name===blockName)} onClick={copyNamedDefinition}>Copiar definição individual</button>
-        <button disabled={!ready||busy} onClick={pasteNamedDefinition}>Colar bloco individual</button>
+        <button disabled={!ready||busy||!copiedDefinition} onClick={pasteNamedDefinition}>Colar bloco individual</button>
         <button disabled={!ready||busy} onClick={()=>interactive('explode')}>EXPLODE</button>
       </div>
       <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
