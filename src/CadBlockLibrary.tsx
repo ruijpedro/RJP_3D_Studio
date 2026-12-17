@@ -30,7 +30,7 @@ export async function saveCadLibraryFile(file:File,category='Pormenores'):Promis
  return true
 }
 
-const categories=['Arquitetura','Estruturas','Instalações','Mobiliário','Hidráulica','Drenagem','Eletricidade','Ferrovia','Pormenores','Outros']
+const categories=['Arquitetura','Estruturas','Instalações','Mobiliário','Hidráulica','Drenagem','Eletricidade','Ferrovia','Pormenores','Desenhos','Outros']
 export default function CadBlockLibrary({onReuse,onOpenCad}:{onReuse?:(file:File)=>Promise<string>;onOpenCad?:(file:File)=>void}){
  const [entries,setEntries]=useState<Entry[]>([]),[query,setQuery]=useState(''),[category,setCategory]=useState('Arquitetura'),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
  const input=useRef<HTMLInputElement>(null)
