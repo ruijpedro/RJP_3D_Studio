@@ -102,6 +102,30 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
     await refreshBlocks(api)
     setMessage('BLOCK criado: '+name)
   })
+  // Export one named definition from a temporary copy, never from the user's live source.
+  const copyNamedDefinition=()=>void run(async api=>{
+    const name=blockName.trim()
+    if(!name||name.startsWith('*'))throw new Error('Escolha uma definição de bloco existente.')
+    const list=await refreshBlocks(api)
+    if(!list.blocks.some((b:any)=>String(b.name)===name))throw new Error('O bloco não existe no desenho atual.')
+    const original=await api.execute('document.bytes',{format:'dxf',binary:false,version:2018})
+    if(typeof original?.data!=='string'||!original.data)throw new Error('Não foi possível criar a cópia de trabalho.')
+    const temp=await api.execute('open',{name:'RJP-extracao-bloco.dxf',data:original.data})
+    if(!Number.isInteger(temp?.index))throw new Error('Cópia de trabalho não confirmada.')
+    await api.execute('layout.set',{name:'Model'})
+    const ref=await api.execute('insert',{name,at:[0,0],scale:1,rotation:0})
+    if(!ref?.handle)throw new Error('Não foi possível materializar a definição.')
+    const copied=await api.execute('copybase',{handles:[ref.handle],base:[0,0]})
+    if(copied?.copied!==1)throw new Error('A cópia do bloco não foi confirmada.')
+    // Keep the temporary drawing open for inspection, preserving all other open tabs.
+    setMessage('Definição copiada: '+name+'. Selecione o desenho de destino e utilize Colar bloco individual. A origem não foi alterada.')
+  })
+  const pasteNamedDefinition=()=>void run(async api=>{
+    const result=await api.execute('pasteclip',{at:[value(atX,'X'),value(atY,'Y')]})
+    if(!Array.isArray(result?.handles)||result.handles.length!==1)throw new Error('Esperava uma única referência. Verifique a seleção e o resultado.')
+    await refreshBlocks(api)
+    setMessage('Bloco individual colado · entidade '+result.handles[0]+'. Reveja o nome e as unidades no desenho de destino.')
+  })
   const arrayInsert=()=>void run(async api=>{
     const name=blockName.trim(),factor=value(scale,'Escala'),r=value(rows,'Linhas'),c=value(cols,'Colunas'),dy=value(rowGap,'Passo Y'),dx=value(colGap,'Passo X')
     if(!name||factor<=0||!Number.isInteger(r)||!Number.isInteger(c)||r<1||c<1||r*c>1000||(r>1&&dy===0)||(c>1&&dx===0))throw new Error('Escala positiva, passos não nulos e 1 a 1000 posições inteiras.')
@@ -182,6 +206,8 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
         <button disabled={!ready||busy} onClick={()=>void run(async api=>{const r=await refreshBlocks(api);setMessage(r.blocks.length+' definições de bloco no desenho atual.')})}>Atualizar blocos do desenho</button>
         <select aria-label="Blocos do desenho" value={namedBlocks.some(b=>b.name===blockName)?blockName:''} onChange={e=>setBlockName(e.target.value)}><option value="">Escolher bloco existente</option>{namedBlocks.map(b=><option key={b.name} value={b.name}>{b.name}{b.references===undefined?'':' ('+b.references+' ref.)'}</option>)}</select>
         <button disabled={!ready||busy||!blockName.trim()} onClick={createBlock}>BLOCK · Criar da seleção</button>
+        <button disabled={!ready||busy||!namedBlocks.some(b=>b.name===blockName)} onClick={copyNamedDefinition}>Copiar definição individual</button>
+        <button disabled={!ready||busy} onClick={pasteNamedDefinition}>Colar bloco individual</button>
         <button disabled={!ready||busy} onClick={()=>interactive('explode')}>EXPLODE</button>
       </div>
       <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
@@ -210,7 +236,7 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
         <label>Passo Y <input aria-label="Passo Y MINSERT" style={{width:65}} value={rowGap} onChange={e=>setRowGap(e.target.value)}/></label>
         <button disabled={!ready||busy||!blockName.trim()} onClick={arrayInsert}>MINSERT · Repetir</button>
       </div>
-      <small>Atualize a lista após mudar de desenho. MINSERT usa as unidades e os eixos locais do bloco rodado.</small>
+      <small>Atualize a lista após mudar de desenho. Para importar uma definição de uma biblioteca DXF, abra o ficheiro, escolha o bloco, copie a definição e mude para o destino. A extração cria uma cópia temporária. Confirme as unidades e possíveis conflitos de nomes. MINSERT usa os eixos locais do bloco rodado.</small>
       <small>WBLOCK Web: exporta a seleção através de um novo desenho; não apaga os objetos originais. O novo separador permanece aberto.</small>
       <small>Coordenadas e ponto base nas unidades do desenho. Confirme a compatibilidade das unidades entre origem e destino. Os objetos selecionados tornam-se um bloco editável; a fidelidade de blocos dinâmicos e atributos requer validação.</small>
     </div>}
