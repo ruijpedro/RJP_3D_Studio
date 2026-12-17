@@ -30,7 +30,7 @@ export async function saveCadLibraryFile(file:File,category='Pormenores'):Promis
  return true
 }
 
-const categories=['Arquitetura','Estruturas','Instalações','Mobiliário','Pormenores','Outros']
+const categories=['Arquitetura','Estruturas','Instalações','Mobiliário','Hidráulica','Drenagem','Eletricidade','Ferrovia','Pormenores','Outros']
 export default function CadBlockLibrary({onReuse,onOpenCad}:{onReuse:(file:File)=>Promise<string>;onOpenCad?:(file:File)=>void}){
  const [entries,setEntries]=useState<Entry[]>([]),[query,setQuery]=useState(''),[category,setCategory]=useState('Arquitetura'),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
  const input=useRef<HTMLInputElement>(null)
@@ -52,11 +52,11 @@ export default function CadBlockLibrary({onReuse,onOpenCad}:{onReuse:(file:File)
   <div className="row"><input aria-label="Pesquisar blocos" placeholder="Pesquisar blocos" value={query} onChange={e=>setQuery(e.target.value)}/><label>Categoria <select value={category} onChange={e=>setCategory(e.target.value)}>{categories.map(c=><option key={c}>{c}</option>)}</select></label><button disabled={busy} onClick={()=>input.current?.click()}>+ Importar DWG / DXF</button>
   <input hidden ref={input} type="file" accept=".dwg,.dxf" multiple onChange={e=>{const files=Array.from(e.target.files||[]);e.currentTarget.value='';if(files.length)void add(files)}}/></div>
   <div className="row"><button onClick={()=>setShowStandard(v=>!v)} aria-expanded={showStandard}>Blocos RJP de origem</button><label>Filtrar <select aria-label="Filtrar categoria" value={filter} onChange={e=>setFilter(e.target.value)}>{['Todas',...categories].map(c=><option key={c}>{c}</option>)}</select></label></div>
-  {showStandard&&<div><p>12 símbolos esquemáticos originais em milímetros. Verifique dimensões e unidades antes de utilizar em projeto.</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:8}}>{standardBlocks.filter(b=>(filter==='Todas'||b.category===filter)&&(b.name+' '+b.category).toLocaleLowerCase('pt').includes(query.toLocaleLowerCase('pt'))).map(b=><article key={b.id} style={{padding:8,border:'1px solid #77808c',borderRadius:8}}>
+  {showStandard&&<div><p>{standardBlocks.length} símbolos esquemáticos originais em milímetros. Verifique dimensões e unidades antes de utilizar em projeto.</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:8}}>{standardBlocks.filter(b=>(filter==='Todas'||b.category===filter)&&(b.name+' '+b.category).toLocaleLowerCase('pt').includes(query.toLocaleLowerCase('pt'))).map(b=><article key={b.id} style={{padding:8,border:'1px solid #77808c',borderRadius:8}}>
     <img alt={b.name+' · pré-visualização'} src={standardBlockPreview(b)} style={{width:'100%',height:110,objectFit:'contain',background:'#202832'}}/><b>{b.name}</b><p>{b.size}</p>
     <button disabled={busy} onClick={()=>void run(async()=>{const saved=await saveCadLibraryFile(standardBlockFile(b),b.category);setEntries(await list());setMessage(saved?'Bloco RJP guardado: '+b.name:'Bloco já existe: '+b.name)})}>Guardar bloco</button>
     {onOpenCad&&<button disabled={busy} onClick={()=>onOpenCad(standardBlockFile(b))}>Abrir modelo RJP</button>}
-  </article>)}</div><button disabled={busy} onClick={()=>void run(async()=>{let count=0;for(const b of standardBlocks)if(await saveCadLibraryFile(standardBlockFile(b),b.category))count++;setEntries(await list());setMessage(count+' blocos RJP adicionados à biblioteca.')})}>Adicionar os 12 blocos</button></div>}
+  </article>)}</div><button disabled={busy} onClick={()=>void run(async()=>{let count=0;for(const b of standardBlocks)if(await saveCadLibraryFile(standardBlockFile(b),b.category))count++;setEntries(await list());setMessage(count+' blocos RJP adicionados à biblioteca.')})}>Adicionar os {standardBlocks.length} blocos</button></div>}
   <p role="status">{message}</p><small>{entries.length} ficheiro(s) · armazenamento local do browser · até 50 MB por ficheiro · mantenha cópias de segurança.</small>
   <div style={{display:'grid',gap:8,marginTop:12}}>{visible.map(entry=><article key={entry.id} style={{border:'1px solid #77808c',borderRadius:8,padding:12}}>
    <b>{entry.name}</b><p>{entry.category} · {(entry.size/1024).toFixed(1)} KB</p>
