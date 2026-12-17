@@ -19,6 +19,7 @@ function toBase64(file:File):Promise<string>{return new Promise((resolve,reject)
 function value(text:string,label:string){if(!text.trim())throw new Error(label+' obrigatório.');const n=Number(text.replace(',','.'));if(!Number.isFinite(n))throw new Error(label+' inválido.');return n}
 export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:boolean;onClose:()=>void;file?:File|null;onFileHandled?:()=>void}){
   const [help,setHelp]=useState(false),[tools,setTools]=useState(false),[ready,setReady]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
+  const [precision,setPrecision]=useState(false),[editing,setEditing]=useState(false),[step,setStep]=useState('0.05'),[polarAngle,setPolarAngle]=useState('5')
   const [exportName,setExportName]=useState('Pormenor'),[lispOpen,setLispOpen]=useState(false),[routine,setRoutine]=useState<{name:string;text:string}|null>(null),[routineOutput,setRoutineOutput]=useState('')
   const [savedRoutines,setSavedRoutines]=useState<Array<{name:string;text:string}>>(()=>{try{const x=JSON.parse(localStorage.getItem('rjp3d:lisp-library')||'[]');return Array.isArray(x)?x.filter(r=>typeof r?.name==='string'&&typeof r?.text==='string'):[]}catch{return[]}})
   const lispInput=useRef<HTMLInputElement>(null)
@@ -50,6 +51,23 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
   const action=(command:string,params:Record<string,unknown>={})=>void run(async api=>{
     await api.execute(command,params);setMessage(command.toUpperCase()+' executado.')
   })
+  const toggleDraft=(cmd:string)=>void run(async api=>{
+    const result=await api.execute(cmd,{})
+    setMessage(cmd.toUpperCase()+': '+(typeof result?.on==='boolean'?(result.on?'ativo':'inativo'):(result?.message||'executado')))
+  })
+  const applyDraft=()=>void run(async api=>{
+    const distance=value(step,'Passo'),ang=value(polarAngle,'Ângulo')
+    if(distance<=0||ang<=0||ang>180)throw new Error('Passo positivo e ângulo entre 0 e 180 graus.')
+    await api.execute('dsettings',{snapunit:[distance,distance],gridunit:[distance,distance],polarang:ang})
+    await api.execute('snap',{on:true})
+    await api.execute('polar',{on:true})
+    setMessage('Precisão aplicada: '+distance+' unidades / '+ang+'°.')
+  })
+  const interactive=(cmd:string)=>void run(async api=>{
+    await api.request('ui.menu.invoke',{command:cmd})
+    frame.current?.contentWindow?.focus()
+    setMessage(cmd.toUpperCase()+' · siga os pedidos na linha de comandos CAD.')
+  })
   const copy=()=>void run(async api=>{
     const result=await api.execute('copybase',{base:[value(baseX,'Base X'),value(baseY,'Base Y')]})
     if(!(Number(result?.copied)>0))throw new Error('Selecione objetos no desenho de origem antes de copiar.')
@@ -68,7 +86,7 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
     setMessage('INSERT concluído: '+name+' · entidade '+result.handle)
   })
   const exportBlock=()=>void run(async api=>{
-    const name=exportName.trim().replace(/[^a-zA-Z0-9_ -]/g,'_').replace(/\.dxf$/i,'')
+    const name=exportName.trim().replace(/\.dxf$/i,'').replace(/[^a-zA-Z0-9_ -]/g,'_')
     if(!name)throw new Error('Indique um nome para o DXF.')
     const base=[value(baseX,'Base X'),value(baseY,'Base Y')]
     const tile=await api.execute('getvar',{name:'TILEMODE'})
@@ -108,9 +126,31 @@ export default function CadCraftLab({open,onClose,file,onFileHandled}:{open:bool
       {([['pan.left','←'],['pan.right','→'],['pan.up','↑'],['pan.down','↓'],['zoom.in','+'],['zoom.out','−'],['zoom.extents','Enquadrar']] as const).map(([cmd,label])=><button key={cmd} title={cmd} aria-label={cmd} disabled={!ready||busy} onClick={()=>action(cmd)}>{label}</button>)}
       <button onClick={()=>setTools(v=>!v)} aria-expanded={tools}>Blocos</button>
       <button onClick={()=>setLispOpen(v=>!v)} aria-expanded={lispOpen}>LISP</button>
+      <button onClick={()=>{setPrecision(v=>!v);setEditing(false)}} aria-expanded={precision}>Precisão</button>
+      <button onClick={()=>{setEditing(v=>!v);setPrecision(false)}} aria-expanded={editing}>Desenho / Edição</button>
       <button onClick={()=>setHelp(v=>!v)} aria-expanded={help}>PAN / Comandos</button>
     </div>
     <div role="status" style={{padding:'3px 8px',fontSize:12}}>{busy?'A executar comando…':message||(!ready?'A iniciar motor CAD…':'Motor CAD pronto')}</div>
+    {precision&&<div style={{padding:8,maxHeight:'30vh',overflow:'auto'}}>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
+        {['osnap','ortho','grid','snap','polar','otrack','dynmode'].map(cmd=><button key={cmd} disabled={!ready||busy} onClick={()=>toggleDraft(cmd)}>{cmd.toUpperCase()}</button>)}
+        <button disabled={!ready||busy} onClick={()=>void run(async api=>{await api.execute('osnap',{modes:['end','mid','cen','int','per']});setMessage('OSNAP: extremo, ponto médio, centro, interseção e perpendicular.')})}>OSNAP técnico</button>
+      </div>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap',marginTop:8}}>
+        <label>Passo (unid. desenho) <input aria-label="Passo de precisão" style={{width:85}} value={step} onChange={e=>setStep(e.target.value)}/></label>
+        <label>Ângulo ° <input aria-label="Ângulo polar" style={{width:65}} value={polarAngle} onChange={e=>setPolarAngle(e.target.value)}/></label>
+        <button disabled={!ready||busy} onClick={()=>{setStep('0.05');setPolarAngle('5')}}>5 cm / 5° (metros)</button>
+        <button disabled={!ready||busy} onClick={()=>{setStep('50');setPolarAngle('5')}}>5 cm / 5° (mm)</button>
+        <button disabled={!ready||busy} onClick={applyDraft}>Aplicar precisão</button>
+      </div>
+      <small>Confirme a unidade real do desenho. O passo é expresso em unidades do modelo, não em unidades do papel.</small>
+    </div>}
+    {editing&&<div style={{padding:8,maxHeight:'24vh',overflow:'auto'}}>
+      <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>{['line','pline','rectang','circle','arc','move','copy','rotate','scale','mirror','offset','trim','extend','erase','fillet','chamfer'].map(cmd=><button key={cmd} disabled={!ready||busy} onClick={()=>interactive(cmd)}>{cmd.toUpperCase()}</button>)}
+      <button disabled={!ready||busy} onClick={()=>action('undo')}>UNDO</button><button disabled={!ready||busy} onClick={()=>action('redo')}>REDO</button>
+      <button disabled={!ready||busy} onClick={()=>void run(async api=>{await api.request('cmdline.key',{key:'escape'});setMessage('ESC enviado ao CAD.')})}>ESC</button></div>
+      <small>Os comandos são interativos: selecione objetos e introduza pontos ou distâncias no motor CAD.</small>
+    </div>}
     {tools&&<div style={{padding:8,maxHeight:'38vh',overflow:'auto',fontSize:13}}>
       <p>Origem: abra um DXF, selecione os objetos e copie com um ponto base. Depois escolha o separador do desenho de destino e cole como bloco.</p>
       <div style={{display:'flex',gap:6,flexWrap:'wrap'}}>
