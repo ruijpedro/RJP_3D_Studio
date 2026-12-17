@@ -2,7 +2,7 @@ name: CADCraft integrated web lab
 on:
   push:
     branches: ['experiment/cadcraft']
-    paths: ['.github/workflows/cadcraft-web-lab.yml','src/CadCraftLab.tsx','src/CadBlockLibrary.tsx','src/App.tsx']
+    paths: ['.github/workflows/cadcraft-web-lab.yml','src/CadCraftLab.tsx','src/CadBlockLibrary.tsx','src/standardCadBlocks.ts','src/App.tsx']
   workflow_dispatch:
 permissions:
   contents: read
@@ -164,6 +164,39 @@ jobs:
             await page.getByText('ESC enviado ao CAD.',{exact:true}).waitFor();
             console.log('PASS: drafting step, object snap preset, interactive LINE and ESC');
 
+            await page.getByRole('button',{name:'Voltar ao Studio 3D'}).click();
+            await page.getByRole('button',{name:'Blocos CAD',exact:true}).click();
+            await page.getByRole('button',{name:'Blocos RJP de origem',exact:true}).click();
+            await page.getByRole('button',{name:'Adicionar os 12 blocos',exact:true}).click();
+            await page.getByText('12 blocos RJP adicionados à biblioteca.',{exact:true}).waitFor();
+            const door=page.locator('article').filter({has:page.getByText('Porta 80 cm',{exact:true})});
+            await door.getByRole('button',{name:'Abrir modelo RJP',exact:true}).click();
+            await page.getByText('DXF aberto: RJP-porta80.dxf',{exact:false}).waitFor({timeout:60000});
+            const units=await call('getvar',{name:'INSUNITS'});
+            if(units.value!==4)throw Error('Starter block must use millimetres: '+JSON.stringify(units));
+            // The previous reload closed the blocks panel; open it for the named-block tests.
+            const blockPanel=page.getByRole('button',{name:'Blocos',exact:true});
+            if(await blockPanel.getAttribute('aria-expanded')!=='true')await blockPanel.click();
+            await page.getByRole('button',{name:'Selecionar tudo',exact:true}).click();
+            await page.getByText('SELECTALL executado.',{exact:true}).waitFor();
+            await page.getByRole('textbox',{name:'Nome do bloco',exact:true}).fill('PORTA_RJP_800');
+            await page.getByRole('button',{name:'BLOCK · Criar da seleção',exact:true}).click();
+            await page.getByText('BLOCK criado: PORTA_RJP_800',{exact:true}).waitFor();
+            await page.getByRole('button',{name:'Atualizar blocos do desenho',exact:true}).click();
+            await page.getByRole('combobox',{name:'Blocos do desenho',exact:true}).selectOption('PORTA_RJP_800');
+            await page.getByRole('textbox',{name:'Passo X MINSERT',exact:true}).fill('1200');
+            await page.getByRole('textbox',{name:'Passo Y MINSERT',exact:true}).fill('1200');
+            await page.getByRole('button',{name:'MINSERT · Repetir',exact:true}).click();
+            await page.getByText('MINSERT concluído: 2 × 2 posições.',{exact:true}).waitFor();
+            const blockResult=await call('document.bytes',{format:'dxf',binary:false});
+            const blockDXF=Buffer.from(blockResult.data,'base64').toString('utf8');
+            if(!blockDXF.includes('PORTA_RJP_800'))throw Error('Named block not exported');
+            const tags=blockDXF.split(/\r?\n/);const entities=[];let record=null;
+            for(let i=0;i+1<tags.length;i+=2){const k=tags[i].trim(),v=tags[i+1].trim();if(k==='0'){if(record)entities.push(record);record={type:v,groups:{}}}else if(record)record.groups[k]=v;}
+            if(record)entities.push(record);
+            if(!entities.some(r=>r.type==='INSERT'&&r.groups['2']==='PORTA_RJP_800'&&Number(r.groups['70'])===2&&Number(r.groups['71'])===2&&Number(r.groups['44'])===1200&&Number(r.groups['45'])===1200))throw Error('MINSERT array parameters not preserved in DXF');
+            await fs.writeFile('diagnostics/starter-block-array.dxf',blockDXF);
+            console.log('PASS: 12 original metric starter blocks, native BLOCK definition and MINSERT array');
             if(errors.length) throw Error(errors.join('\n'));
             console.log('PASS: navigation, local WASM response, canvas visibility, help and return');
           } catch(e) {
