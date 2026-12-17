@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {saveCadLibraryFile} from './CadBlockLibrary'
+import cadSymbol from './assets/cad-studio.svg?url'
 
 type CadAPI={execute:(command:string,params:Record<string,unknown>)=>Promise<any>;request:(method:string,params:Record<string,unknown>)=>Promise<any>}
 const groups = [
@@ -180,7 +181,7 @@ export default function CadCraftLab({open,onClose,file,onFileHandled,standalone=
   return <div data-testid="cadcraft-lab" style={{position:'fixed',inset:0,zIndex:10000,display:open?'flex':'none',flexDirection:'column',background:'#151b23',color:'#f1f5f9',paddingTop:'env(safe-area-inset-top)',paddingBottom:'env(safe-area-inset-bottom)'}}>
     <div style={{display:'flex',gap:6,alignItems:'center',padding:8,flexWrap:'wrap',background:'#202a36'}}>
       <button onClick={onClose} disabled={busy}>{standalone?'Biblioteca CAD':'Voltar ao Studio 3D'}</button>
-      <strong>{standalone?'RJP CAD Studio':'CAD 2D · Experimental'}</strong>
+      <strong style={{display:"inline-flex",alignItems:"center",gap:8}}>{standalone&&<img src={cadSymbol} alt="Símbolo RJP CAD" width={36} height={36} style={{borderRadius:6}}/>}{standalone?'RJP CAD Studio':'CAD 2D · Experimental'}</strong>
       <button disabled={!ready||busy} onClick={()=>action('new',{metric:true,template:'.'})}>Novo DXF</button>
       <button disabled={!ready||busy} onClick={()=>fileInput.current?.click()}>Abrir DXF</button>
       <input ref={fileInput} hidden type="file" accept=".dxf" onChange={e=>{const f=e.target.files?.[0];e.currentTarget.value='';if(f)void run(api=>openDrawing(api,f))}}/>
