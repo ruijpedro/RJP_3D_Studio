@@ -25,6 +25,7 @@ export async function saveCadLibraryFile(file:File,category='Pormenores'):Promis
  const id=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('')
  if(await request<Entry|undefined>('readonly',s=>s.get(id)))return false
  await request('readwrite',s=>s.add({id,name:file.name,category,bytes:file,size:file.size,added:new Date().toISOString()} satisfies Entry))
+ window.dispatchEvent(new Event('rjp-cad-library-changed'))
  return true
 }
 
@@ -32,7 +33,7 @@ const categories=['Arquitetura','Estruturas','Instalações','Mobiliário','Porm
 export default function CadBlockLibrary({onReuse,onOpenCad}:{onReuse:(file:File)=>Promise<string>;onOpenCad?:(file:File)=>void}){
  const [entries,setEntries]=useState<Entry[]>([]),[query,setQuery]=useState(''),[category,setCategory]=useState('Arquitetura'),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
  const input=useRef<HTMLInputElement>(null)
- useEffect(()=>{let active=true;list().then(x=>{if(active)setEntries(x)}).catch(e=>{if(active)setMessage('Não foi possível abrir a biblioteca: '+String(e))});return()=>{active=false}},[])
+ useEffect(()=>{let active=true;let serial=0;const refresh=()=>{const revision=++serial;list().then(x=>{if(active&&revision===serial)setEntries(x)}).catch(e=>{if(active&&revision===serial)setMessage('Não foi possível abrir a biblioteca: '+String(e))})};window.addEventListener('rjp-cad-library-changed',refresh);window.addEventListener('focus',refresh);refresh();return()=>{active=false;window.removeEventListener('rjp-cad-library-changed',refresh);window.removeEventListener('focus',refresh)}},[])
  const run=async(fn:()=>Promise<void>)=>{setBusy(true);setMessage('');try{await fn()}catch(e){setMessage(String(e))}finally{setBusy(false)}}
  const add=(files:File[])=>run(async()=>{
   let count=0,ignored=0
