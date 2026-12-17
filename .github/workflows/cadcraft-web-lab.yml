@@ -154,7 +154,7 @@ jobs:
             await page.getByRole('button',{name:'OSNAP técnico',exact:true}).click();
             await page.getByText('OSNAP: extremo, ponto médio, centro, interseção e perpendicular.',{exact:true}).waitFor();
             const osmode=await call('getvar',{name:'OSMODE'});
-            if((osmode.value&47)!==47)throw Error('Expected technical object snaps: '+JSON.stringify(osmode));
+            if((osmode.value&167)!==167)throw Error('Expected technical object snaps: '+JSON.stringify(osmode));
             await page.getByRole('button',{name:'Desenho / Edição',exact:true}).click();
             await page.getByRole('button',{name:'LINE',exact:true}).click();
             await page.getByText('LINE · siga os pedidos na linha de comandos CAD.',{exact:true}).waitFor();
