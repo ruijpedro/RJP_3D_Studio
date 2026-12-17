@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -32,7 +33,7 @@ jobs:
         continue-on-error: true
         id: preview_checkout
         with:
-          ref: 2bc4d90c27771d3bea49689e3f0ce35760eb94ba
+          ref: eb8b742bbfe957fd5ef7e847b382aeb16ca5db91
           path: .preview-src
           persist-credentials: false
       - name: Build isolated experimental WebApp
@@ -77,6 +78,22 @@ jobs:
       - name: Report preview status
         if: steps.preview_build.outcome != 'success'
         run: echo "::warning::Preview build unavailable; stable WebApp deployment continues."
+      - name: Download verified standalone CAD WebApp
+        uses: actions/download-artifact@v4
+        with:
+          name: RJP_CAD_Studio_WebApp
+          github-token: ${{ github.token }}
+          run-id: 50061051128
+          repository: ruijpedro/RJP_3D_Studio
+          path: dist/cad-studio
+      - name: Check standalone deployment contents
+        run: |
+          test -s dist/cad-studio/index.html
+          test -s dist/cad-studio/cadcraft/index.html
+          grep -q '<title>RJP CAD Studio</title>' dist/cad-studio/index.html
+          test -n "$(find dist/cad-studio/cadcraft -type f -name '*.wasm' -size +0c -print -quit)"
+          test -s dist/index.html
+          echo "::notice::Standalone CAD Studio available under /cad-studio/ after Pages deployment"
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
       - name: Upload WebApp artifact
