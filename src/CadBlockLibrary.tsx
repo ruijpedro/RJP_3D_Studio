@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
+import {standardBlocks,standardBlockFile,standardBlockPreview} from './standardCadBlocks'
 
 type Entry={id:string;name:string;category:string;bytes:Blob;size:number;added:string}
 const DB='rjp3d-cad-library:'+location.pathname.replace(/\/$/,'')
@@ -33,6 +34,7 @@ const categories=['Arquitetura','Estruturas','Instalações','Mobiliário','Porm
 export default function CadBlockLibrary({onReuse,onOpenCad}:{onReuse:(file:File)=>Promise<string>;onOpenCad?:(file:File)=>void}){
  const [entries,setEntries]=useState<Entry[]>([]),[query,setQuery]=useState(''),[category,setCategory]=useState('Arquitetura'),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
  const input=useRef<HTMLInputElement>(null)
+ const [showStandard,setShowStandard]=useState(false),[filter,setFilter]=useState('Todas')
  useEffect(()=>{let active=true;let serial=0;const refresh=()=>{const revision=++serial;list().then(x=>{if(active&&revision===serial)setEntries(x)}).catch(e=>{if(active&&revision===serial)setMessage('Não foi possível abrir a biblioteca: '+String(e))})};window.addEventListener('rjp-cad-library-changed',refresh);window.addEventListener('focus',refresh);refresh();return()=>{active=false;window.removeEventListener('rjp-cad-library-changed',refresh);window.removeEventListener('focus',refresh)}},[])
  const run=async(fn:()=>Promise<void>)=>{setBusy(true);setMessage('');try{await fn()}catch(e){setMessage(String(e))}finally{setBusy(false)}}
  const add=(files:File[])=>run(async()=>{
@@ -45,10 +47,16 @@ export default function CadBlockLibrary({onReuse,onOpenCad}:{onReuse:(file:File)
   setEntries(await list());setMessage(count+' ficheiro(s) guardado(s); '+ignored+' ignorado(s) (duplicados, formato ou tamanho inválido).')
  })
  const download=(entry:Entry)=>{const a=document.createElement('a'),url=URL.createObjectURL(entry.bytes);a.href=url;a.download=entry.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
- const visible=entries.filter(e=>(e.name+' '+e.category).toLocaleLowerCase('pt').includes(query.toLocaleLowerCase('pt'))).sort((a,b)=>a.name.localeCompare(b.name,'pt'))
+ const visible=entries.filter(e=>filter==='Todas'||e.category===filter).filter(e=>(e.name+' '+e.category).toLocaleLowerCase('pt').includes(query.toLocaleLowerCase('pt'))).sort((a,b)=>a.name.localeCompare(b.name,'pt'))
  return <section className="page"><div className="page-title"><h2>Biblioteca CAD · DWG / DXF</h2><p>Guarde os ficheiros originais dos seus blocos e pormenores para reutilização.</p></div>
   <div className="row"><input aria-label="Pesquisar blocos" placeholder="Pesquisar blocos" value={query} onChange={e=>setQuery(e.target.value)}/><label>Categoria <select value={category} onChange={e=>setCategory(e.target.value)}>{categories.map(c=><option key={c}>{c}</option>)}</select></label><button disabled={busy} onClick={()=>input.current?.click()}>+ Importar DWG / DXF</button>
   <input hidden ref={input} type="file" accept=".dwg,.dxf" multiple onChange={e=>{const files=Array.from(e.target.files||[]);e.currentTarget.value='';if(files.length)void add(files)}}/></div>
+  <div className="row"><button onClick={()=>setShowStandard(v=>!v)} aria-expanded={showStandard}>Blocos RJP de origem</button><label>Filtrar <select aria-label="Filtrar categoria" value={filter} onChange={e=>setFilter(e.target.value)}>{['Todas',...categories].map(c=><option key={c}>{c}</option>)}</select></label></div>
+  {showStandard&&<div><p>12 símbolos esquemáticos originais em milímetros. Verifique dimensões e unidades antes de utilizar em projeto.</p><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(150px,1fr))',gap:8}}>{standardBlocks.filter(b=>(filter==='Todas'||b.category===filter)&&(b.name+' '+b.category).toLocaleLowerCase('pt').includes(query.toLocaleLowerCase('pt'))).map(b=><article key={b.id} style={{padding:8,border:'1px solid #77808c',borderRadius:8}}>
+    <img alt={b.name+' · pré-visualização'} src={standardBlockPreview(b)} style={{width:'100%',height:110,objectFit:'contain',background:'#202832'}}/><b>{b.name}</b><p>{b.size}</p>
+    <button disabled={busy} onClick={()=>void run(async()=>{const saved=await saveCadLibraryFile(standardBlockFile(b),b.category);setEntries(await list());setMessage(saved?'Bloco RJP guardado: '+b.name:'Bloco já existe: '+b.name)})}>Guardar bloco</button>
+    {onOpenCad&&<button disabled={busy} onClick={()=>onOpenCad(standardBlockFile(b))}>Abrir modelo RJP</button>}
+  </article>)}</div><button disabled={busy} onClick={()=>void run(async()=>{let count=0;for(const b of standardBlocks)if(await saveCadLibraryFile(standardBlockFile(b),b.category))count++;setEntries(await list());setMessage(count+' blocos RJP adicionados à biblioteca.')})}>Adicionar os 12 blocos</button></div>}
   <p role="status">{message}</p><small>{entries.length} ficheiro(s) · armazenamento local do browser · até 50 MB por ficheiro · mantenha cópias de segurança.</small>
   <div style={{display:'grid',gap:8,marginTop:12}}>{visible.map(entry=><article key={entry.id} style={{border:'1px solid #77808c',borderRadius:8,padding:12}}>
    <b>{entry.name}</b><p>{entry.category} · {(entry.size/1024).toFixed(1)} KB</p>
