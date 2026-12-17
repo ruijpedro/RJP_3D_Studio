@@ -143,8 +143,33 @@ jobs:
             await page.getByRole('button',{name:'Blocos CAD',exact:true}).click();
             await page.getByText('RJP-Pormenor-Teste.dxf',{exact:true}).waitFor();
             console.log('PASS: WBLOCK Web library persistence and APPLOAD/LISP evaluation');
+            await page.locator('article').filter({has:page.getByText('RJP-Pormenor-Teste.dxf',{exact:true})}).getByRole('button',{name:'Abrir no CAD 2D',exact:true}).click();
+            await page.getByText('DXF aberto:',{exact:false}).waitFor({timeout:60000});
+            await page.getByRole('button',{name:'Precisão',exact:true}).click();
+            await page.getByRole('button',{name:'5 cm / 5° (metros)',exact:true}).click();
+            await page.getByRole('button',{name:'Aplicar precisão',exact:true}).click();
+            await page.getByText('Precisão aplicada: 0.05 unidades / 5°.',{exact:true}).waitFor();
+            const snap=await call('getvar',{name:'SNAPUNIT'});
+            if(!Array.isArray(snap.value)||snap.value.some(x=>Math.abs(x-.05)>1e-8))throw Error('Incorrect snap step: '+JSON.stringify(snap));
+            await page.getByRole('button',{name:'OSNAP técnico',exact:true}).click();
+            await page.getByText('OSNAP: extremo, ponto médio, centro, interseção e perpendicular.',{exact:true}).waitFor();
+            const osmode=await call('getvar',{name:'OSMODE'});
+            if((osmode.value&47)!==47)throw Error('Expected technical object snaps: '+JSON.stringify(osmode));
+            await page.getByRole('button',{name:'Desenho / Edição',exact:true}).click();
+            await page.getByRole('button',{name:'LINE',exact:true}).click();
+            await page.getByText('LINE · siga os pedidos na linha de comandos CAD.',{exact:true}).waitFor();
+            const cmd=await canvas.evaluate(()=>window.cadcraft.request('cmdline.state',{}));
+            if(String(cmd.running).toLowerCase()!=='line')throw Error('LINE not interactive: '+JSON.stringify(cmd));
+            await page.getByRole('button',{name:'ESC',exact:true}).click();
+            await page.getByText('ESC enviado ao CAD.',{exact:true}).waitFor();
+            console.log('PASS: drafting step, object snap preset, interactive LINE and ESC');
+
             if(errors.length) throw Error(errors.join('\n'));
             console.log('PASS: navigation, local WASM response, canvas visibility, help and return');
+          } catch(e) {
+            await page.screenshot({path:'diagnostics/failure.png'}).catch(()=>{});
+            await fs.writeFile('diagnostics/failure.txt',String(e)+'\n'+await page.locator('body').innerText()).catch(()=>{});
+            throw e;
           } finally {
             await fs.writeFile('diagnostics/browser.json',JSON.stringify({errors,external},null,2));
             await browser.close();
