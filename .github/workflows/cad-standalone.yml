@@ -1,0 +1,133 @@
+name: RJP CAD Studio standalone
+on:
+  push:
+    branches: ['experiment/cadcraft']
+    paths: ['.github/workflows/cad-standalone.yml','cad-studio.html','vite.cad.config.ts','scripts/build-cad-standalone.mjs','src/cad-main.tsx','src/cad-standalone.css','src/CadCraftLab.tsx','src/CadBlockLibrary.tsx','src/standardCadBlocks.ts']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    if: github.ref == 'refs/heads/experiment/cadcraft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch and verify CADCraft 0.21.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p downloads diagnostics
+          gh release download v0.21.0 --repo storytold/cadcraft --dir downloads --pattern SHA256SUMS.txt --pattern cadcraft-web-0.21.0.zip
+          (cd downloads && awk '$2 == "cadcraft-web-0.21.0.zip" || $2 == "*cadcraft-web-0.21.0.zip" {print}' SHA256SUMS.txt > check.txt && test "$(wc -l < check.txt)" -eq 1 && sha256sum -c check.txt)
+          unzip -q downloads/cadcraft-web-0.21.0.zip -d downloads/web
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, shutil
+          roots = list(Path('downloads/web').rglob('index.html'))
+          assert len(roots) == 1, roots
+          target = Path('public/cadcraft')
+          shutil.copytree(roots[0].parent, target, dirs_exist_ok=True)
+          html = target / 'index.html'
+          html.write_text(re.sub(r'((?:src|href)=["\'])/(?!/)',r'\1./',html.read_text()))
+          assert any(p.stat().st_size for p in target.rglob('*.wasm'))
+          PY
+      - name: Build independent WebApp
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm run typecheck
+          node scripts/build-cad-standalone.mjs
+          test -s dist-cad/index.html
+          npm install --no-save --package-lock=false playwright@1.51.1
+          npx playwright install --with-deps chromium
+      - name: Verify standalone CAD and library
+        run: |
+          npx vite preview --config vite.cad.config.ts --host 127.0.0.1 --port 4173 > diagnostics/server.log 2>&1 &
+          for i in {1..30}; do curl -fsS http://127.0.0.1:4173/ >/dev/null && break; sleep 1; done
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          import fs from 'node:fs/promises';
+          const browser=await chromium.launch({headless:true,args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+          const page=await browser.newPage({viewport:{width:1440,height:900}});
+          const errors=[];
+          page.on('pageerror',e=>errors.push(String(e)));
+          try {
+            await page.goto('http://127.0.0.1:4173/');
+            if(await page.title()!=='RJP CAD Studio')throw Error('Incorrect app identity');
+            await page.getByText('Motor CAD pronto',{exact:true}).waitFor({timeout:60000});
+            const canvas=page.frameLocator('iframe[title="CADCraft 2D"]').locator('canvas').first();
+            await canvas.waitFor({state:'visible',timeout:60000});
+            const call=(cmd,params={})=>canvas.evaluate((_,a)=>window.cadcraft.execute(a.cmd,a.params),{cmd,params});
+            await page.getByRole('button',{name:'Novo DXF',exact:true}).click();
+            await page.getByText('NEW executado.',{exact:true}).waitFor();
+            const before=await call('view.get');
+            await page.getByRole('button',{name:'pan.right',exact:true}).click();
+            await page.getByText('PAN.RIGHT executado.',{exact:true}).waitFor();
+            const after=await call('view.get');
+            if(before.height!==after.height||before.center[0]===after.center[0])throw Error('PAN failed');
+            await page.getByRole('button',{name:'Biblioteca CAD',exact:true}).click();
+            await page.getByRole('button',{name:'Blocos RJP de origem',exact:true}).click();
+            await page.getByRole('button',{name:'Adicionar os 36 blocos',exact:true}).click();
+            await page.getByText('36 blocos RJP adicionados à biblioteca.',{exact:true}).waitFor();
+            await page.locator('article').filter({has:page.getByText('Porta 80 cm',{exact:true})}).getByRole('button',{name:'Abrir modelo RJP',exact:true}).click();
+            await page.getByText('DXF aberto: RJP-porta80.dxf',{exact:false}).waitFor({timeout:60000});
+            const units=await call('getvar',{name:'INSUNITS'});
+            if(units.value!==4)throw Error('Incorrect block units');
+            const dxf=await call('document.bytes',{format:'dxf',binary:false});
+            if(!dxf.data)throw Error('No DXF output');
+            await fs.writeFile('diagnostics/standalone-test.dxf',Buffer.from(dxf.data,'base64'));
+            await page.screenshot({path:'diagnostics/standalone.png'});
+            if(errors.length)throw Error(errors.join('\n'));
+            console.log('PASS: standalone CAD, PAN, 36-block library, DXF open and export');
+          } finally {await browser.close()}
+          JS
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RJP_CAD_Studio_diagnostics
+          path: diagnostics/
+      - name: Upload standalone WebApp
+        uses: actions/upload-artifact@v4
+        with:
+          name: RJP_CAD_Studio_WebApp
+          path: dist-cad/
+  android:
+    needs: web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: RJP_CAD_Studio_WebApp
+          path: dist-cad
+      - name: Generate independent Android application
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          # Only the disposable CI checkout is changed; never reuse the 3D app's package.
+          rm -rf android
+          printf "%s\n" "import type {CapacitorConfig} from '@capacitor/cli'" "const config:CapacitorConfig={appId:'pt.rjp.cadstudio',appName:'RJP CAD Studio',webDir:'dist-cad'}" "export default config" > capacitor.config.ts
+          npx cap add android
+          npx cap sync android
+          grep -q 'pt.rjp.cadstudio' android/app/build.gradle
+      - name: Compile independent debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../RJP_CAD_Studio.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RJP_CAD_Studio_APK
+          path: RJP_CAD_Studio.apk
