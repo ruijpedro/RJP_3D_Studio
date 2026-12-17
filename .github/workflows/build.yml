@@ -32,7 +32,7 @@ jobs:
         continue-on-error: true
         id: preview_checkout
         with:
-          ref: a2f224c98ca158dcb4e707d63c57a244251ac57c
+          ref: 2bc4d90c27771d3bea49689e3f0ce35760eb94ba
           path: .preview-src
           persist-credentials: false
       - name: Build isolated experimental WebApp
